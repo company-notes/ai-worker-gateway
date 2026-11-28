@@ -169,6 +169,8 @@ export class NotificationScenario {
             AWG_LISTEN_PORT: '0',
         }));
         await this.gateway.listen();
+        await this.gateway.notifications.operations;
+
         this.address = 'http://127.0.0.1:' + this.gateway.server.address().port;
     }
 
