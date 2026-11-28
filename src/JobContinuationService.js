@@ -121,6 +121,10 @@ export class JobContinuationService {
         const profileId = this.notifications.resolveRoute(routeId);
 
         if (typeof jobId !== 'string' || !JobContinuationService.jobIDPattern.test(jobId)) {
+            if (profileId === null) {
+                return this.notifications.describeBinding(await send(args));
+            }
+
             throw new Error('A valid existing Job ID is required for continuation.');
         }
 
