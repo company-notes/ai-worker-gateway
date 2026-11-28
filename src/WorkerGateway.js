@@ -286,7 +286,6 @@ export class WorkerGateway {
         }
         // This is Gateway-only routing metadata; the original Fleet never sees it.
         const workStartTool = message.result.tools.find((tool) => tool.name === 'work_start');
-
         if (workStartTool?.outputSchema?.properties) {
             workStartTool.outputSchema.properties.notificationSetupToken = {
                 type: 'string', pattern: '^[a-f0-9]{64}$',
@@ -298,7 +297,18 @@ export class WorkerGateway {
             const tool = message.result.tools.find((candidate) => candidate.name === name);
             if (tool?.inputSchema?.properties) {
                 tool.inputSchema.properties.notificationRouteId = {
-                    type: 'string', pattern: '^[a-f0-9]{64}
+                    type: 'string', pattern: '^[a-f0-9]{64}$',
+                    description: 'Private verified route; Gateway strips this before calling Fleet.',
+                };
+            }
+
+            if (tool) {
+                tool.description += name === 'work_continue'
+                    ? ' Continue the original Job even if another assistant in the same verified connection created it. Cross-assistant handoff requires idle with no delegated work. Never create a new Job as a fallback. Verify notificationBound for this requester.'
+                    : ' Verify notificationBound before promising callbacks. Follow the Session Router Skill and the actual notification tools exposed by your connection.';
+            }
+
+            if (tool?.outputSchema?.properties) {
                 tool.outputSchema.properties.notificationBound = {
                     type: 'boolean', description: 'Whether this response has a confirmed enabled notification route for the requesting assistant. A replay is not a new turn.',
                 };
@@ -419,235 +429,6 @@ export class WorkerGateway {
 
         if (request.method === 'GET') {
             this._sendJSON(response, 200, await this.notifications.assistantStatus(connectionId, identity));
-            return;
-        }
-        if (request.method !== 'PUT') {
-            response.setHeader('allow', 'GET, PUT');
-            this._sendJSON(response, 405, { error: 'Method not allowed' });
-            return;
-        }
-
-        try {
-            if (!String(request.headers['content-type'] ?? '').startsWith('application/json')) {
-                throw new WebhookError('請提供 JSON 通知設定。');
-            }
-
-            const settings = await this._readJSON(request, 8192);
-
-            if (!settings || typeof settings !== 'object' || Object.keys(settings).length !== 1 ||
-                !Object.hasOwn(settings, 'webhook')) {
-                throw new WebhookError('請提供助理的通知接收端設定。');
-            }
-
-            const result = await this.notifications.configureAssistant(connectionId, identity, settings.webhook);
-
-            this._sendJSON(response, 200, result);
-        } catch (error) {
-            const message = WebhookError.messageFor(error);
-            console.warn('Assistant notification configuration failed: ' + message);
-            this._sendJSON(response, 400, { error: message });
-        }
-    }
-
-    async _handleRequest(request, response) {
-        const pathname = new URL(request.url, 'http://localhost').pathname;
-        if (pathname.startsWith('/notifications/setup/')) {
-            await this._handleNotificationPage(request, response, pathname);
-            return;
-        }
-        if (request.method === 'GET' && pathname.startsWith('/open-delivery/')) {
-            await this._openDeliveryLink(request, response, pathname);
-            return;
-        }
-
-        if (!this._isAuthorized(request)) {
-            response.setHeader('www-authenticate', 'Bearer');
-            this._sendJSON(response, 401, { error: 'Authentication required' });
-            return;
-        }
-
-        if (pathname.startsWith('/notifications/assistants/')) {
-            await this._handleAssistantNotification(request, response, pathname.slice('/notifications/assistants/'.length));
-            return;
-        }
-
-        if (pathname === '/healthz' && request.method === 'GET') {
-            this._sendJSON(response, 200, { healthy: true, upstreamChecked: false });
-            return;
-        }
-        if (pathname !== '/mcp') {
-            this._sendJSON(response, 404, { error: 'Not found' });
-            return;
-        }
-        if (request.method !== 'POST') {
-            response.setHeader('allow', 'POST');
-            this._sendJSON(response, 405, { error: 'Method not allowed' });
-            return;
-        }
-
-        let payload;
-        try {
-            payload = await this._readPayload(request);
-        } catch (error) {
-            this._sendJSON(response, 400, { error: error.message });
-            return;
-        }
-        const result = await this._handleMCP(payload, request.headers['mcp-protocol-version']);
-        response.writeHead(result.status, {
-            'content-type': result.contentType,
-            'cache-control': 'no-store',
-        });
-        response.end(result.body);
-    }
-
-    async listen() {
-        await this.notifications.initialize();
-        await new Promise((resolve, reject) => {
-            this.server.once('error', reject);
-            this.server.listen(this.config.listenPort, this.config.listenHost, resolve);
-        });
-
-        this.notifications.start();
-        return this.server.address();
-    }
-
-    async close() {
-        this.notifications.close();
-        await new Promise((resolve, reject) => this.server.close((error) => error ? reject(error) : resolve()));
-    }
-}
-,
-                    description: 'Private verified route; Gateway strips this before calling Fleet.',
-                };
-            }
-
-            if (tool) {
-                tool.description += name === 'work_continue'
-                    ? ' Continue the original Job even if another assistant in the same verified connection created it. Cross-assistant handoff requires idle with no delegated work. Never create a new Job as a fallback. Verify notificationBound for this requester.'
-                    : ' Verify notificationBound before promising callbacks. Follow the Session Router Skill and the actual notification tools exposed by your connection.';
-            }
-
-            if (tool?.outputSchema?.properties) {
-                tool.outputSchema.properties.notificationBound = {
-                    type: 'boolean', description: 'Whether this Job actually has an enabled notification route. False means no automatic completion callback.',
-                };
-            }
-        }
-
-        const occupiedNames = new Set(message.result.tools.map((tool) => tool.name));
-        for (const extension of this._extensionTools()) {
-            if (occupiedNames.has(extension.name)) {
-                throw new Error(`Upstream tool name collides with extension: ${extension.name}`);
-            }
-        }
-        if (!message.result.nextCursor) {
-            message.result.tools.push(...this._extensionTools());
-        }
-
-        return { status: 200, body: JSON.stringify(message), contentType: 'application/json' };
-    }
-
-    async _openDeliveryLink(request, response, pathname) {
-        const port = this.server.address().port;
-        const host = '127.0.0.1:' + port;
-        const remote = request.socket.remoteAddress;
-        if (request.headers.host !== host ||
-            !['127.0.0.1', '::ffff:127.0.0.1'].includes(remote) ||
-            request.headers.origin) {
-            this._sendJSON(response, 403, { error: 'This link can only be opened locally.' });
-            return;
-        }
-
-        response.setHeader('referrer-policy', 'no-referrer');
-        response.setHeader('content-security-policy', "default-src 'none'; sandbox");
-        response.setHeader('x-content-type-options', 'nosniff');
-        try {
-            await this.deliveries.openTicket(pathname.slice('/open-delivery/'.length));
-            response.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' });
-            response.end('<!doctype html><html lang="zh-Hant"><meta charset="utf-8"><title>成果資料夾</title><p>已在這台電腦開啟成果資料夾，可以關閉此頁。</p></html>');
-        } catch {
-            this._sendJSON(response, 410, { error: 'This link is unavailable. Ask the assistant for a new folder link.' });
-        }
-    }
-
-    async _handleNotificationPage(request, response, pathname) {
-        const expectedHost = '127.0.0.1:' + this.server.address().port;
-        const origin = 'http://' + expectedHost;
-        const remote = request.socket.remoteAddress;
-        if (request.headers.host !== expectedHost ||
-            !['127.0.0.1', '::ffff:127.0.0.1'].includes(remote) ||
-            (request.method === 'POST' && request.headers.origin !== origin)) {
-            this._sendJSON(response, 403, { error: 'Notification setup is available only on this computer.' });
-            return;
-        }
-
-        response.setHeader('cache-control', 'no-store');
-        response.setHeader('referrer-policy', 'same-origin');
-        response.setHeader('x-frame-options', 'DENY');
-        response.setHeader('x-content-type-options', 'nosniff');
-        response.setHeader('content-security-policy',
-            "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'");
-        const nonce = pathname.slice('/notifications/setup/'.length);
-        try {
-            let page;
-            if (request.method === 'GET') {
-                page = this.notifications.renderSetup(nonce);
-            } else if (request.method === 'POST') {
-                if (!String(request.headers['content-type'] || '').startsWith('application/x-www-form-urlencoded')) {
-                    throw new Error('Expected a form submission.');
-                }
-                let size = 0;
-                const parts = [];
-                for await (const part of request) {
-                    size += part.length;
-                    if (size > 8192) {
-                        throw new Error('Notification settings exceed the supported form size.');
-                    }
-                    parts.push(part);
-                }
-                page = await this.notifications.submitSetup(nonce,
-                    new URLSearchParams(Buffer.concat(parts).toString('utf8')));
-            } else {
-                response.writeHead(405, { allow: 'GET, POST' });
-                response.end();
-                return;
-            }
-            response.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
-            response.end(page);
-        } catch (error) {
-            response.writeHead(400, { 'content-type': 'text/html; charset=utf-8' });
-            response.end(this.notifications.renderSetupFailure(nonce, error));
-        }
-    }
-
-    async _handleAssistantNotification(request, response, suffix) {
-        const host = '127.0.0.1:' + this.server.address().port;
-
-        if (request.headers.host !== host || request.headers.origin ||
-            !['127.0.0.1', '::ffff:127.0.0.1'].includes(request.socket.remoteAddress)) {
-            this._sendJSON(response, 403, { error: 'Assistant notifications can only be configured locally by Studio.' });
-            return;
-        }
-
-        const parts = suffix.split('/');
-        let identity;
-
-        try {
-            if (parts.length !== 2 || !/^[a-f0-9]{64}$/.test(parts[0])) {
-                throw new Error('Invalid authorized Worker connection.');
-            }
-
-            identity = AssistantIdentity.fromPath(parts[1]);
-        } catch (error) {
-            console.warn('Invalid local assistant identity: ' + error.name);
-            this._sendJSON(response, 400, { error: 'Invalid assistant identity.' });
-            return;
-        }
-
-        const connectionId = parts[0];
-
-        if (request.method === 'GET') {
-            this._sendJSON(response, 200, this.notifications.assistantStatus(connectionId, identity));
             return;
         }
         if (request.method !== 'PUT') {
