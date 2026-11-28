@@ -508,3 +508,206 @@ test('two assistants sharing the same connection can recover their own notificat
         await scenario.close();
     }
 });
+
+class SharedContinuationScenario extends AssistantNotificationScenario {
+    async registerBot(name) {
+        const identity = { type: 'bot', platform: 'rakazo', botId: name };
+        const webhook = { url: this.webhookURL, header: 'Authorization', secret: name + '-key' };
+        const registration = await this.assistant(identity, webhook);
+        assert.equal(registration.status, 200, 'The owner authorizes this assistant.');
+        assert.equal(registration.data.enabled, true);
+
+        return registration.data.notificationRouteId;
+    }
+
+    async startJob(route, requestId = 'original-start') {
+        const response = await this.rpc('work_start', {
+            task: 'Build a water tracker', requestId, notificationRouteId: route,
+        });
+        assert.equal(response.status, 200);
+        assert.notEqual(response.body.result.isError, true, response.body.result.content[0].text);
+
+        return response.body.result.structuredContent;
+    }
+
+    async continueJob(route, jobId, requestId) {
+        const response = await this.rpc('work_continue', {
+            jobId, requestId, message: 'Extend the existing tool', ...(route ? { notificationRouteId: route } : {}),
+        });
+        assert.equal(response.status, 200);
+
+        return response.body.result;
+    }
+
+    async verifyContinued(route, jobId, requestId, replayed = false) {
+        const result = await this.continueJob(route, jobId, requestId);
+        assert.notEqual(result.isError, true, result.content[0].text);
+        assert.equal(result.structuredContent.job.jobId, jobId, 'The original Job must survive the handoff.');
+        assert.equal(result.structuredContent.replayed, replayed);
+        assert.equal(result.structuredContent.notificationBound, true);
+
+        return result;
+    }
+
+    completionRecipients() {
+        return this.callbacks.filter((item) => item.event.event === 'work.turn_finished')
+            .map((item) => [item.event.jobId, item.authorization]);
+    }
+}
+
+test('delayed earlier completions retain their recipient across cross-assistant handoff, restart and replay', async () => {
+    const scenario = new SharedContinuationScenario();
+
+    try {
+        await scenario.start();
+        const first = await scenario.registerBot('first');
+        const second = await scenario.registerBot('second');
+        const { job: { jobId } } = await scenario.startJob(first);
+
+        scenario.receiverAuthorization = 'Bearer second-key';
+        await scenario.finish(jobId);
+        assert.deepEqual(scenario.completionRecipients(), [], 'A failed old delivery remains pending.');
+
+        await scenario.verifyContinued(first, jobId, 'first-followup');
+        scenario.complete(jobId);
+        await scenario.verifyContinued(second, jobId, 'second-followup');
+        assert.equal(scenario.jobs.size, 1);
+
+        scenario.receiverAuthorization = null;
+        await scenario.restartGateway();
+        await scenario.finish(jobId);
+        assert.deepEqual(scenario.completionRecipients(), [
+            [jobId, 'Bearer first-key'], [jobId, 'Bearer first-key'], [jobId, 'Bearer second-key'],
+        ], 'Both staged and unpolled earlier completions keep their original recipient.');
+
+        await scenario.verifyContinued(first, jobId, 'first-again');
+        await scenario.finish(jobId);
+
+        const replay = await scenario.continueJob(second, jobId, 'second-followup');
+        assert.equal(replay.structuredContent.replayed, true);
+        assert.equal(replay.structuredContent.notificationBound, false, 'Replaying an old request cannot transfer the current recipient.');
+        assert.equal(scenario.dispatches.length, 4);
+        assert.equal(scenario.jobs.size, 1);
+
+        await scenario.gateway.notifications.poll();
+        assert.deepEqual(scenario.completionRecipients().map((entry) => entry[1]),
+            ['Bearer first-key', 'Bearer first-key', 'Bearer second-key', 'Bearer first-key']);
+    } finally {
+        await scenario.close();
+    }
+});
+
+test('busy or rejected cross-assistant continuations never change the current notification recipient', async () => {
+    const scenario = new SharedContinuationScenario();
+
+    try {
+        await scenario.start();
+        const first = await scenario.registerBot('first');
+        const second = await scenario.registerBot('second');
+        const { job: { jobId } } = await scenario.startJob(first);
+
+        const busy = await scenario.continueJob(second, jobId, 'busy-followup');
+        assert.equal(busy.isError, true);
+        assert.match(busy.content[0].text, /idle Job/);
+        assert.equal(scenario.dispatches.length, 1, 'A busy cross-assistant request must not reach Fleet.');
+
+        await scenario.finish(jobId);
+        const unregistered = await scenario.continueJob(undefined, jobId, 'missing-identity');
+        assert.equal(unregistered.isError, true, 'A Studio-scoped Job requires a verified assistant route.');
+
+        scenario.rejectContinuation = true;
+        const rejected = await scenario.continueJob(second, jobId, 'rejected-followup');
+        assert.equal(rejected.isError, true);
+        assert.match(rejected.content[0].text, /invalid_argument/);
+        assert.equal(scenario.dispatches.length, 1);
+
+        scenario.rejectContinuation = false;
+        await scenario.verifyContinued(first, jobId, 'owner-followup');
+        await scenario.finish(jobId);
+        await scenario.verifyContinued(second, jobId, 'accepted-followup');
+        await scenario.finish(jobId);
+
+        assert.deepEqual(scenario.completionRecipients().map((entry) => entry[1]),
+            ['Bearer first-key', 'Bearer first-key', 'Bearer second-key']);
+    } finally {
+        await scenario.close();
+    }
+});
+
+test('a lost cross-assistant response survives restart and reconciles only the same idempotent request', async () => {
+    const scenario = new SharedContinuationScenario();
+
+    try {
+        await scenario.start();
+        const first = await scenario.registerBot('first');
+        const second = await scenario.registerBot('second');
+        const { job: { jobId } } = await scenario.startJob(first);
+        await scenario.finish(jobId);
+
+        scenario.loseContinuationResponse = true;
+        const unknown = await scenario.continueJob(second, jobId, 'lost-response');
+        assert.equal(unknown.isError, true);
+        assert.match(unknown.content[0].text, /outcome is unknown/);
+        assert.equal(scenario.dispatches.length, 2, 'Fleet accepted the original continuation once.');
+        scenario.complete(jobId);
+
+        await scenario.restartGateway();
+        await scenario.gateway.notifications.poll();
+        assert.deepEqual(scenario.completionRecipients(), [[jobId, 'Bearer first-key']],
+            'Unconfirmed new events are held, not sent to the previous assistant.');
+
+        const competing = await scenario.continueJob(first, jobId, 'competing-followup');
+        assert.equal(competing.isError, true);
+        assert.match(competing.content[0].text, /earlier continuation is unconfirmed/);
+
+        await scenario.verifyContinued(second, jobId, 'lost-response', true);
+        await scenario.gateway.notifications.poll();
+        assert.deepEqual(scenario.completionRecipients(), [
+            [jobId, 'Bearer first-key'], [jobId, 'Bearer second-key'],
+        ]);
+        assert.equal(scenario.dispatches.length, 2, 'Reconciliation must not send another instruction.');
+    } finally {
+        await scenario.close();
+    }
+});
+
+test('existing encrypted assistant routes recover their verified connection scope without re-pairing', async () => {
+    const scenario = new SharedContinuationScenario();
+
+    try {
+        await scenario.start();
+        const first = await scenario.registerBot('first');
+        const second = await scenario.registerBot('second');
+        const { job: { jobId } } = await scenario.startJob(first);
+        await scenario.finish(jobId);
+
+        // Recreate the pre-upgrade encrypted registry shape, then load it through the real Gateway.
+        await scenario.gateway.notifications.store.change((state) => {
+            delete state.jobScopes;
+            delete state.handoffs;
+
+            for (const profile of Object.values(state.profiles)) {
+                delete profile.scope;
+            }
+        });
+        await scenario.restartGateway();
+        const secondStatus = await scenario.assistant({ type: 'bot', platform: 'rakazo', botId: 'second' });
+        assert.equal(secondStatus.data.notificationRouteId, second);
+
+        const unknownScope = await scenario.continueJob(second, jobId, 'scope-recovery');
+        assert.equal(unknownScope.isError, true, 'Unknown legacy scope must not be guessed.');
+
+        const firstStatus = await scenario.assistant({ type: 'bot', platform: 'rakazo', botId: 'first' });
+        assert.equal(firstStatus.data.notificationRouteId, first);
+        assert.equal(firstStatus.data.enabled, true);
+        await scenario.verifyContinued(second, jobId, 'scope-recovery');
+        await scenario.finish(jobId);
+
+        assert.deepEqual(scenario.completionRecipients().map((entry) => entry[1]),
+            ['Bearer first-key', 'Bearer second-key']);
+        assert.equal(scenario.callbacks.filter((item) => item.event.event === 'work.webhook_test').length, 2,
+            'Scope recovery must not replace or re-test registered receivers.');
+    } finally {
+        await scenario.close();
+    }
+});
