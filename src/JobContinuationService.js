@@ -140,6 +140,10 @@ export class JobContinuationService {
             throw new Error('A valid message and requestId are required for cross-assistant continuation.');
         }
 
+        if (Array.isArray(args.attachments) && args.attachments.length > 0) {
+            throw new Error('Cross-assistant continuation with attachments cannot identify a separate Fleet turn. Continue with text, or use the current assistant for attachments. Do not create another Job.');
+        }
+
         const fingerprint = JobContinuationService.fingerprint(args);
         if (pending) {
             if (pending.profileId !== profileId || pending.fingerprint !== fingerprint) {
