@@ -15,7 +15,7 @@ export class NotificationStore {
         this.data = {
             version, cursor: '0', profiles: {
                 default: { name: '預設助理', tokenHash: null, preference: 'unset', webhook: null, enabledAt: null },
-            }, jobs: {}, pending: [], initialCursors: {}, pairingReceipts: {},
+            }, jobs: {}, jobScopes: {}, handoffs: {}, pending: [], initialCursors: {}, pairingReceipts: {},
         };
         this.writer = Promise.resolve();
     }
@@ -51,6 +51,9 @@ export class NotificationStore {
             !/^\d{1,15}$/.test(data.cursor)) {
             throw new Error('Webhook storage is invalid.');
         }
+        data.jobScopes ??= {};
+        data.handoffs ??= {};
+
         return data;
     }
 
@@ -182,6 +185,36 @@ export class NotificationStore {
             notificationRouteId: routeId };
     }
 
+    _connectionScope(connectionId) {
+        return createHmac('sha256', this.secret).update('notification-scope:' + connectionId).digest('hex');
+    }
+
+    _assignAssistantScope(state, id, scope) {
+        const profile = state.profiles[id];
+        if (profile.scope && profile.scope !== scope) {
+            throw new Error('Assistant connection scope does not match.');
+        }
+
+        profile.scope = scope;
+        for (const [jobId, profileId] of Object.entries(state.jobs)) {
+            if (profileId === id && !state.jobScopes[jobId]) {
+                state.jobScopes[jobId] = scope;
+            }
+        }
+    }
+
+    async recoverAssistantScope(connectionId, identity) {
+        const routeId = this.assistantRoute(connectionId, identity);
+        const id = this._findRoute(this.data, routeId);
+        const scope = this._connectionScope(connectionId);
+
+        if (id && !this.profileFor(id).scope) {
+            await this.change((state) => this._assignAssistantScope(state, id, scope));
+        }
+
+        return this.assistantStatus(connectionId, identity);
+    }
+
     async configureAssistant(connectionId, identity, webhook) {
         const routeId = this.assistantRoute(connectionId, identity);
 
@@ -189,7 +222,9 @@ export class NotificationStore {
             const id = this._findRoute(state, routeId) ?? randomUUID();
             const profile = this._profile(routeId, { name: '助理', webhook });
             profile.manual = webhook === null;
+            profile.scope = state.profiles[id]?.scope;
             state.profiles[id] = profile;
+            this._assignAssistantScope(state, id, this._connectionScope(connectionId));
         });
 
         return this.assistantStatus(connectionId, identity);
@@ -298,24 +333,57 @@ export class NotificationStore {
                 throw new Error('The job is already associated with a different assistant.');
             }
             state.jobs[jobId] = id;
+            const scope = state.profiles[id].scope;
+            if (scope) {
+                state.jobScopes[jobId] = scope;
+            }
         });
     }
 
-    async stageEvents(items, cursor) {
+    async beginHandoff(jobId, profileId, fingerprint) {
+        await this.change((state) => {
+            state.handoffs[jobId] = { profileId, fingerprint, events: [] };
+        });
+    }
+
+    _stageNotifications(state, items) {
+        const seen = new Set(state.pending.map((item) => item.id));
+
+        for (const item of items) {
+            if (!seen.has(item.id)) {
+                state.pending.push(item);
+                seen.add(item.id);
+            }
+        }
+
+        if (state.pending.length > 5000) {
+            throw new Error('Notification backlog limit reached; delivery must recover first.');
+        }
+    }
+
+    async finishHandoff(jobId, profileId, items) {
+        await this.change((state) => {
+            state.jobs[jobId] = profileId;
+            this._stageNotifications(state, items);
+            delete state.handoffs[jobId];
+        });
+    }
+
+    async stageEvents(items, cursor, deferred = []) {
         if (!/^\d{1,15}$/.test(cursor)) {
             throw new Error('Invalid worker feed position.');
         }
         await this.change((state) => {
-            const seen = new Set(state.pending.map((item) => item.id));
-            for (const item of items) {
-                if (!seen.has(item.id)) {
-                    state.pending.push(item);
-                    seen.add(item.id);
+            this._stageNotifications(state, items);
+
+            for (const event of deferred) {
+                const handoff = state.handoffs[event.jobId];
+                handoff.events.push(event);
+                if (handoff.events.length > 5000) {
+                    throw new Error('Continuation event backlog limit reached; confirm the uncertain request.');
                 }
             }
-            if (state.pending.length > 5000) {
-                throw new Error('Notification backlog limit reached; delivery must recover first.');
-            }
+
             state.cursor = cursor;
         });
     }
