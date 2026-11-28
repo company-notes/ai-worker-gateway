@@ -413,8 +413,7 @@ test('an assistant reading only the first text block can pair the original Job a
 });
 
 class AssistantNotificationScenario extends NotificationScenario {
-    async assistant(identity, webhook, token = NotificationScenario.clientToken, origin) {
-        const scope = 'a'.repeat(64);
+    async assistant(identity, webhook, token = NotificationScenario.clientToken, origin, scope = 'a'.repeat(64)) {
         const encoded = Buffer.from(JSON.stringify(identity)).toString('base64url');
         const response = await fetch(this.address + '/notifications/assistants/' + scope + '/' + encoded, {
             method: webhook === undefined ? 'GET' : 'PUT',
@@ -473,13 +472,24 @@ test('two assistants sharing the same connection can recover their own notificat
             await scenario.finish(jobId);
         }
 
+        const outsider = await scenario.assistant(manual, null, NotificationScenario.clientToken, undefined, 'b'.repeat(64));
         const denied = await scenario.rpc('work_continue', {
-            jobId: jobs[0], message: 'Wrong assistant', requestId: 'wrong-assistant',
-            notificationRouteId: other.data.notificationRouteId,
+            jobId: jobs[0], message: 'Other connection', requestId: 'other-connection',
+            notificationRouteId: outsider.data.notificationRouteId,
         });
 
         assert.equal(denied.body.result.isError, true);
         assert.equal(scenario.dispatches.length, 3);
+
+        const continuedBySecond = await scenario.rpc('work_continue', {
+            jobId: jobs[0], message: 'Add quick entry and presets', requestId: 'shared-continuation',
+            notificationRouteId: other.data.notificationRouteId,
+        });
+
+        assert.notEqual(continuedBySecond.body.result.isError, true, continuedBySecond.body.result.content[0].text);
+        assert.equal(continuedBySecond.body.result.structuredContent.job.jobId, jobs[0]);
+        assert.equal(continuedBySecond.body.result.structuredContent.notificationBound, true);
+        await scenario.finish(jobs[0]);
 
         for (const [index, route] of [[0, saved.data.notificationRouteId], [2, address.data.notificationRouteId]]) {
             const continued = await scenario.rpc('work_continue', {
@@ -491,8 +501,9 @@ test('two assistants sharing the same connection can recover their own notificat
         }
 
         assert.deepEqual(scenario.callbacks.filter((item) => item.event.event === 'work.turn_finished')
-            .map((item) => item.authorization), ['Bearer first-key', 'Bearer second-key', 'Bearer first-key']);
-        assert.equal(scenario.dispatches.length, 5);
+            .map((item) => item.authorization), ['Bearer first-key', 'Bearer second-key', 'Bearer second-key', 'Bearer first-key']);
+        assert.equal(scenario.dispatches.length, 6);
+        assert.equal(scenario.jobs.size, 3, 'A follow-up must never create another Job.');
     } finally {
         await scenario.close();
     }
