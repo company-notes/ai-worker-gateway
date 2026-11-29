@@ -41,6 +41,9 @@ test('Session Router skill is discoverable for a new marketing work assignment, 
     assert.match(source, /schedule_create/);
     assert.match(source, /on: \{ webhook: true \}/);
     assert.match(source, /每次新派工與續作必須傳入自己的/);
+    assert.match(source, /同一已核對 OAuth 連線內的助理可以接續彼此的 Job/);
+    assert.match(source, /續作被拒絕、忙碌或結果不明時，不得改呼叫 `work_start`、`worker_task_start` 或另建 Job/);
+    assert.match(source, /保留 Job ID、Thread、Worktree 及 Git 歷史/);
     assert.match(source, /原版 Fleet 呼叫前移除此欄位/);
     assert.doesNotMatch(source, /第一次交辦先實際派工/);
     assert.match(source, /不以 Job ID、Host、Workspace/);

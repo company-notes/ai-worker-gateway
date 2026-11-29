@@ -195,8 +195,31 @@ export class WorkerGateway {
         }
     }
 
+    async _forwardContinuation(payload, protocolVersion, args) {
+        try {
+            const response = await this.upstream.forward({
+                ...payload, params: { ...payload.params, arguments: args },
+            }, protocolVersion);
+
+            if (response.status !== 200 || !response.contentType.includes('application/json')) {
+                throw new Error('Invalid continuation response.');
+            }
+
+            const message = JSON.parse(response.body);
+            if (message.error || !Array.isArray(message.result?.content)) {
+                throw new Error('Invalid continuation result.');
+            }
+
+            return message.result;
+        } catch (error) {
+            console.warn('Worker continuation could not be confirmed (errorType=' + error.name + ')');
+            throw new Error('Worker continuation outcome is unknown. Inspect the original Job; retry only with the same requestId and arguments.');
+        }
+    }
+
     async _handleMCP(payload, protocolVersion) {
         const extensionNames = new Set(this._extensionTools().map((tool) => tool.name));
+
         if (payload.method === 'tools/call' && extensionNames.has(payload.params?.name)) {
             const result = await this._handleExtension(payload);
             return { status: 200, body: JSON.stringify(result), contentType: 'application/json' };
@@ -210,8 +233,12 @@ export class WorkerGateway {
                 ? this._routeFromArguments(payload.params.arguments)
                 : { notificationRouteId: undefined, cleaned: null };
 
-            if (directContinue && route.notificationRouteId !== undefined) {
-                this.notifications.verifyContinuation(route.notificationRouteId, route.cleaned.jobId);
+            if (directContinue) {
+                const result = await this.notifications.continueWork(route.notificationRouteId, route.cleaned,
+                    (args) => this._forwardContinuation(payload, protocolVersion, args));
+
+                return { status: 200, body: JSON.stringify(this._extensionResult(payload.id, result)),
+                    contentType: 'application/json' };
             }
         } catch (error) {
             return {
@@ -220,17 +247,17 @@ export class WorkerGateway {
                 contentType: 'application/json',
             };
         }
-        const forwarded = (directStart || directContinue) && route.notificationRouteId
+
+        const forwarded = directStart && route.notificationRouteId
             ? { ...payload, params: { ...payload.params, arguments: route.cleaned } }
             : payload;
         const upstreamResponse = await this.upstream.forward(forwarded, protocolVersion);
-        if ((directStart || directContinue) && upstreamResponse.status === 200 &&
+
+        if (directStart && upstreamResponse.status === 200 &&
             upstreamResponse.contentType.includes('application/json')) {
             const message = JSON.parse(upstreamResponse.body);
             if (message.result && message.result.isError !== true && !message.error) {
-                message.result = directStart
-                    ? await this.notifications.recordDispatch(route.notificationRouteId, message.result)
-                    : this.notifications.describeBinding(message.result);
+                message.result = await this.notifications.recordDispatch(route.notificationRouteId, message.result);
 
                 return { ...upstreamResponse, body: JSON.stringify(message) };
             }
@@ -244,7 +271,7 @@ export class WorkerGateway {
                 message.result.instructions = [
                     message.result.instructions,
                     guide,
-                    'User-facing delivery rule: hide job IDs, branches, worktrees and commit details unless asked. Workers should commit verified meaningful milestones automatically. Notifications are NOT linked to the shared MCP bearer. Studio authorizes each assistant’s native webhook receiver locally before dispatch. Studio resolves the supplied assistant identity to the private route and Gateway checks continuation ownership. Direct Gateway connections and existing shared connections use verified private routing capabilities only, never an inferred identity from a common key. Follow the installed Session Router Skill and actual tool catalog. Verify notificationBound on each start and continuation before promising callbacks. To deliver results on the local Worker PC, prefer worker_delivery_open to open Explorer directly and return the actual folderPath (no URL). The fallback worker_delivery_link also supplies folderPath and only provides a localhost link as an optional click action. The job state may be running even if files exist; do not claim completion without verified output.',
+                    'User-facing delivery rule: hide job IDs, branches, worktrees and commit details unless asked. Workers should commit verified meaningful milestones automatically. Notifications are NOT linked to the shared MCP bearer. Studio authorizes each assistant’s native webhook receiver locally before dispatch. Studio resolves the supplied assistant identity to the private route. Assistants in the same verified connection scope may continue an idle original Job with their own identity; Gateway stages earlier events and transfers only the newly confirmed turn notification route. Never replace a blocked continuation with work_start or a new Job. Direct Gateway connections and existing shared connections use verified private routing capabilities only, never an inferred identity from a common key. Follow the installed Session Router Skill and actual tool catalog. Verify notificationBound on each start and continuation before promising callbacks. To deliver results on the local Worker PC, prefer worker_delivery_open to open Explorer directly and return the actual folderPath (no URL). The fallback worker_delivery_link also supplies folderPath and only provides a localhost link as an optional click action. The job state may be running even if files exist; do not claim completion without verified output.',
                 ].filter(Boolean).join('\n\n');
                 return { status: 200, body: JSON.stringify(message), contentType: 'application/json' };
             }
@@ -262,16 +289,6 @@ export class WorkerGateway {
         }
         // This is Gateway-only routing metadata; the original Fleet never sees it.
         const workStartTool = message.result.tools.find((tool) => tool.name === 'work_start');
-        if (workStartTool?.inputSchema?.properties) {
-            workStartTool.inputSchema.properties.notificationRouteId = {
-                type: 'string', pattern: '^[a-f0-9]{64}$',
-                description: 'Optional private route handle returned by worker_notification_pairing_status. The Gateway strips it before calling Fleet.',
-            };
-        }
-        if (workStartTool) {
-            workStartTool.description += ' Verify notificationBound before promising callbacks. Follow the Session Router Skill and the actual notification tools exposed by your connection.';
-        }
-
         if (workStartTool?.outputSchema?.properties) {
             workStartTool.outputSchema.properties.notificationSetupToken = {
                 type: 'string', pattern: '^[a-f0-9]{64}$',
@@ -281,9 +298,22 @@ export class WorkerGateway {
 
         for (const name of ['work_start', 'work_continue']) {
             const tool = message.result.tools.find((candidate) => candidate.name === name);
+            if (tool?.inputSchema?.properties) {
+                tool.inputSchema.properties.notificationRouteId = {
+                    type: 'string', pattern: '^[a-f0-9]{64}$',
+                    description: 'Private verified route; Gateway strips this before calling Fleet.',
+                };
+            }
+
+            if (tool) {
+                tool.description += name === 'work_continue'
+                    ? ' Continue the original Job even if another assistant in the same verified connection created it. Cross-assistant handoff requires idle with no delegated work. Never create a new Job as a fallback. Verify notificationBound for this requester.'
+                    : ' Verify notificationBound before promising callbacks. Follow the Session Router Skill and the actual notification tools exposed by your connection.';
+            }
+
             if (tool?.outputSchema?.properties) {
                 tool.outputSchema.properties.notificationBound = {
-                    type: 'boolean', description: 'Whether this Job actually has an enabled notification route. False means no automatic completion callback.',
+                    type: 'boolean', description: 'Whether this response has a confirmed enabled notification route for the requesting assistant. A replay is not a new turn.',
                 };
             }
         }
@@ -401,7 +431,7 @@ export class WorkerGateway {
         const connectionId = parts[0];
 
         if (request.method === 'GET') {
-            this._sendJSON(response, 200, this.notifications.assistantStatus(connectionId, identity));
+            this._sendJSON(response, 200, await this.notifications.assistantStatus(connectionId, identity));
             return;
         }
         if (request.method !== 'PUT') {

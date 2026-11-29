@@ -1,5 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import { NotificationStore } from './NotificationStore.js';
+import { JobContinuationService } from './JobContinuationService.js';
 import { validateWebhook, WebhookError, WebhookSender } from './WebhookSender.js';
 
 const intervalMs = 30_000;
@@ -25,6 +26,7 @@ export class JobNotificationService {
         this.tickets = new Map();
         this.attachments = new Map();
         this.operations = Promise.resolve();
+        this.continuations = new JobContinuationService(this, upstream);
     }
 
     async initialize() {
@@ -259,7 +261,7 @@ export class JobNotificationService {
     }
 
     assistantStatus(connectionId, identity) {
-        return this.store.assistantStatus(connectionId, identity);
+        return this.store.recoverAssistantScope(connectionId, identity);
     }
 
     async configureAssistant(connectionId, identity, settings) {
@@ -348,28 +350,24 @@ export class JobNotificationService {
             (routeId === undefined || this.store.resolveRoute(routeId) === profileId);
     }
 
-    verifyContinuation(routeId, jobId) {
-        const profileId = this.resolveRoute(routeId);
-
-        if (typeof jobId !== 'string' || !jobIdPattern.test(jobId) || this.store.data.jobs[jobId] !== profileId) {
-            throw new Error('This Job is not bound to the specified assistant. Use the original assistant identity.');
-        }
+    continueWork(routeId, args, send) {
+        return this._serialize(() => this.continuations.run(routeId, args, send));
     }
 
-    describeBinding(response) {
+    describeBinding(response, routeId) {
         const jobId = response?.structuredContent?.job?.jobId;
 
         if (typeof jobId !== 'string' || !jobIdPattern.test(jobId) || response.isError === true) {
             return response;
         }
 
-        const notificationBound = this._isBound(jobId);
+        const notificationBound = !Object.hasOwn(this.store.data.handoffs, jobId) && this._isBound(jobId, routeId);
         const structuredContent = { ...response.structuredContent, notificationBound };
         const instruction = notificationBound
-            ? 'This Job has an enabled notification route; only promise delivery to this assistant if you verified its pairing.'
+            ? 'This Job has an enabled notification route for the current requester; a replay does not start another turn.'
             : structuredContent.notificationSetupToken
                 ? 'Save the private jobId and notificationSetupToken now. Check worker_notification_status using your own saved route, or empty arguments if none. If preference is unset, ask once now whether the owner wants automatic completion notifications. On consent, create the native receiver in the same turn and call worker_notification_setup with the required token. Never display private identifiers.'
-                : 'This Job has NO enabled notification binding. Do not promise completion notifications or call setup without the original private token.';
+                : 'This response has NO confirmed enabled notification binding for this requester. Do not promise completion notifications, create another Job, or call setup without the original private token.';
 
         return {
             ...response,
@@ -380,8 +378,11 @@ export class JobNotificationService {
 
     async recordDispatch(routeId, response) {
         if (routeId !== undefined) {
-            await this.trackJob(routeId, response);
-            return this.describeBinding(response);
+            if (response?.structuredContent?.created !== false) {
+                await this.trackJob(routeId, response);
+            }
+
+            return this.describeBinding(response, routeId);
         }
 
         const jobId = response?.structuredContent?.job?.jobId;
@@ -454,15 +455,17 @@ export class JobNotificationService {
             (event.type === 'turn_finished' && event.fromState === 'idle' && event.toState === 'idle');
     }
 
-    async _collect(events) {
+    async _collect(events, routeFor = (event) => this.store.data.jobs[event.jobId], historical = false) {
         const notifications = [];
+
         for (const event of events) {
             if (!this._isNotificationEvent(event) ||
                 typeof event.jobId !== 'string' || !jobIdPattern.test(event.jobId)) {
                 continue;
             }
-            const profileId = this.store.data.jobs[event.jobId];
+            const profileId = routeFor(event);
             const profile = profileId && this.store.profileFor(profileId);
+
             if (!profile || profile.preference !== 'on' || !profile.webhook ||
                 (event.at && profile.enabledAt && event.at < profile.enabledAt) ||
                 Number(event.cursor) <= Number(this.store.data.initialCursors?.[event.jobId] ?? 0)) {
@@ -470,12 +473,13 @@ export class JobNotificationService {
             }
 
             const job = (await this.upstream.callTool('work_status', { jobId: event.jobId })).structuredContent;
-            if (!job || job.jobId !== event.jobId || job.state !== event.toState ||
-                job.waitingOnDelegatedWork === true) {
+            if (!job || job.jobId !== event.jobId || (!historical && job.state !== event.toState) ||
+                event.reason === 'waiting_on_delegated_work' ||
+                (job.state === event.toState && job.waitingOnDelegatedWork === true)) {
                 continue;
             }
 
-            notifications.push(this._notification(profileId, profile, job, event));
+            notifications.push(this._notification(profileId, profile, { ...job, state: event.toState }, event));
         }
         return notifications;
     }
@@ -492,21 +496,44 @@ export class JobNotificationService {
         }
     }
 
-    async _poll() {
+    async stageFeed() {
         for (let page = 0; page < 100; page++) {
             const cursor = this.store.data.cursor;
             const feed = await this._feed(cursor);
-            const notifications = await this._collect(feed.events);
+            const deferred = [];
+            const ready = [];
+
+            for (const event of feed.events) {
+                (Object.hasOwn(this.store.data.handoffs, event.jobId) ? deferred : ready).push(event);
+            }
+
+            const notifications = await this._collect(ready);
             if (feed.hasMore && feed.nextCursor === cursor) {
                 throw new Error('Work feed cursor did not advance.');
             }
+
             if (feed.events.length || feed.nextCursor !== cursor) {
-                await this.store.stageEvents(notifications, feed.nextCursor);
+                await this.store.stageEvents(notifications, feed.nextCursor, deferred);
             }
             if (!feed.hasMore) {
-                break;
+                return;
             }
         }
+
+        throw new Error('Worker feed backlog has not been fully staged.');
+    }
+
+    async finishHandoff(jobId, profileId = this.store.data.jobs[jobId], boundary) {
+        const previous = this.store.data.jobs[jobId];
+        const handoff = this.store.data.handoffs[jobId];
+        const notifications = await this._collect(handoff.events, (event) =>
+            boundary !== undefined && Number(event.cursor) > Number(boundary) ? profileId : previous, true);
+
+        await this.store.finishHandoff(jobId, profileId, notifications);
+    }
+
+    async _poll() {
+        await this.stageFeed();
 
         for (const item of [...this.store.data.pending]) {
             const profile = this.store.profileFor(item.profileId);

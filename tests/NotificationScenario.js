@@ -16,6 +16,8 @@ export class NotificationScenario {
         this.jobs = new Map();
         this.events = [];
         this.dispatches = [];
+        this.continuations = new Map();
+        this.starts = new Map();
     }
 
     async _readJSON(request) {
@@ -66,8 +68,14 @@ export class NotificationScenario {
 
         if (name === 'work_start') {
             assert.equal(args.notificationRouteId, undefined, 'Private route must be removed before Fleet dispatch.');
+            const priorJob = this.starts.get(args.requestId);
+            if (priorJob) {
+                return this._toolResult({ job: this.jobs.get(priorJob), created: false });
+            }
+
             const job = { jobId: 'routedjob' + (this.jobs.size + 1), state: 'queued', title: args.task };
             this.jobs.set(job.jobId, job);
+            this.starts.set(args.requestId, job.jobId);
             this.dispatches.push({ name, args });
 
             return this._toolResult({ job, created: true });
@@ -78,10 +86,31 @@ export class NotificationScenario {
 
         if (name === 'work_continue') {
             assert.equal(args.notificationRouteId, undefined, 'Private route must be removed before Fleet continuation.');
-            job.state = 'queued';
-            this.dispatches.push({ name, args });
+            const replay = this.continuations.get(args.requestId);
+            if (replay) {
+                assert.equal(replay.jobId, job.jobId);
 
-            return this._toolResult({ job, replayed: false });
+                return this._toolResult({ job, delivery: replay.delivery, replayed: true });
+            }
+
+            if (this.rejectContinuation) {
+                return { isError: true, content: [{ type: 'text', text: 'invalid_argument: Follow-up rejected.' }] };
+            }
+
+            const fromState = job.state;
+            const delivery = fromState === 'idle' ? 'started' : 'queued';
+            if (fromState === 'idle') {
+                job.state = 'running';
+            }
+
+            this.events.push({ cursor: String(this.events.length + 1), jobId: job.jobId,
+                type: fromState === 'idle' ? 'state_changed' : 'followup_sent',
+                fromState, toState: job.state, reason: fromState === 'idle' ? 'followup' : delivery,
+                at: new Date().toISOString() });
+            this.dispatches.push({ name, args });
+            this.continuations.set(args.requestId, { jobId: job.jobId, delivery });
+
+            return this._toolResult({ job, delivery, replayed: false });
         }
 
         assert.equal(name, 'work_status');
@@ -117,6 +146,13 @@ export class NotificationScenario {
             }
 
             const result = this._fleetResult(input);
+            if (this.loseContinuationResponse && input.params?.name === 'work_continue') {
+                this.loseContinuationResponse = false;
+                response.writeHead(502);
+                response.end();
+                return;
+            }
+
             response.writeHead(200, { 'content-type': 'application/json' });
             response.end(JSON.stringify({ jsonrpc: '2.0', id: input.id, result }));
         });
@@ -140,6 +176,8 @@ export class NotificationScenario {
             AWG_LISTEN_PORT: '0',
         }));
         await this.gateway.listen();
+        await this.gateway.notifications.operations;
+
         this.address = 'http://127.0.0.1:' + this.gateway.server.address().port;
     }
 
@@ -155,13 +193,17 @@ export class NotificationScenario {
         return { status: response.status, body: await response.json() };
     }
 
-    async finish(jobID, event = {}) {
+    complete(jobID, event = {}) {
         const job = this.jobs.get(jobID);
         assert.ok(job, 'Only an existing Job can finish.');
         job.state = 'idle';
 
         this.events.push({ cursor: String(this.events.length + 1), jobId: jobID,
             type: 'state_changed', toState: 'idle', at: new Date().toISOString(), ...event });
+    }
+
+    async finish(jobID, event = {}) {
+        this.complete(jobID, event);
         await this.gateway.notifications.poll();
     }
 
