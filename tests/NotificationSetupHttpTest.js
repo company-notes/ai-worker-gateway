@@ -580,6 +580,11 @@ test('delayed earlier completions retain their recipient across cross-assistant 
             [jobId, 'Bearer first-key'], [jobId, 'Bearer first-key'], [jobId, 'Bearer second-key'],
         ], 'Both staged and unpolled earlier completions keep their original recipient.');
 
+        const startReplay = await scenario.startJob(first);
+        assert.equal(startReplay.created, false);
+        assert.equal(startReplay.job.jobId, jobId);
+        assert.equal(startReplay.notificationBound, false, 'Replaying the original start must not take back the notification recipient.');
+
         await scenario.verifyContinued(first, jobId, 'first-again');
         await scenario.finish(jobId);
 
