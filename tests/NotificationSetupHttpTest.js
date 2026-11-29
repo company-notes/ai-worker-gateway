@@ -654,6 +654,7 @@ test('a lost cross-assistant response survives restart and reconciles only the s
         assert.equal(unknown.isError, true);
         assert.match(unknown.content[0].text, /outcome is unknown/);
         assert.equal(scenario.dispatches.length, 2, 'Fleet accepted the original continuation once.');
+
         scenario.complete(jobId);
 
         await scenario.restartGateway();
@@ -696,6 +697,7 @@ test('existing encrypted assistant routes recover their verified connection scop
             }
         });
         await scenario.restartGateway();
+
         const secondStatus = await scenario.assistant({ type: 'bot', platform: 'rakazo', botId: 'second' });
         assert.equal(secondStatus.data.notificationRouteId, second);
 
@@ -705,6 +707,7 @@ test('existing encrypted assistant routes recover their verified connection scop
         const firstStatus = await scenario.assistant({ type: 'bot', platform: 'rakazo', botId: 'first' });
         assert.equal(firstStatus.data.notificationRouteId, first);
         assert.equal(firstStatus.data.enabled, true);
+
         await scenario.verifyContinued(second, jobId, 'scope-recovery');
         await scenario.finish(jobId);
 
