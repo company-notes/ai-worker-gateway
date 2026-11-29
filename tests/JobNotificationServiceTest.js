@@ -176,26 +176,6 @@ test('receiver failure retains an encrypted retry queue across restarts and MCP 
     }
 });
 
-test('delegated work does not emit an early completion callback', async () => {
-    const t = await fixture();
-    try {
-        const route = await t.pair('Sage', 'private-key-for-delegated-work');
-        await t.service.trackJob(route, { structuredContent: { job: { jobId: 'delegate99' } } });
-        t.jobStates.set('delegate99', {
-            jobId: 'delegate99', state: 'idle', title: 'Task',
-            waitingOnDelegatedWork: true,
-        });
-        t.feed([{
-            cursor: '4', jobId: 'delegate99', type: 'state_changed',
-            toState: 'idle', at: new Date(Date.now() + 1000).toISOString(),
-        }], '4');
-        await t.service.poll();
-        assert.equal(t.alerts.length, 0);
-    } finally {
-        await t.close();
-    }
-});
-
 test('webhook sender blocks private DNS and redirect chains, permits deliberate loopback testing', async () => {
     assert.throws(() => validateWebhook({
         url: 'http://192.168.1.4/hooks', secret: 'key',

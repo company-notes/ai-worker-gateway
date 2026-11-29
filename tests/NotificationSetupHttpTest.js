@@ -339,6 +339,36 @@ test('missing first Job token cannot create a misleading receiver-only pairing',
     }
 });
 
+test('late pairing does not report a native conversation as the initial Work completion', async () => {
+    const scenario = new FirstJobPairingScenario();
+
+    try {
+        await scenario.start();
+        const started = await scenario.rpc('work_start', { task: 'Build a reading list', requestId: 'late-pair-start' });
+        const { job, notificationSetupToken } = started.body.result.structuredContent;
+        await scenario.finish(job.jobId, { fromState: 'running', reason: 'completed' });
+        await scenario.finish(job.jobId, { type: 'turn_finished', fromState: 'idle', reason: 'completed' });
+
+        const setup = await scenario.rpc('worker_notification_setup', { notificationSetupToken });
+        const { url, setupId } = setup.body.result.structuredContent;
+        await scenario.authorize(url);
+        const paired = await scenario.rpc('worker_notification_pairing_status', { setupId });
+        assert.equal(paired.body.result.structuredContent.notificationBound, true);
+        await scenario.gateway.notifications.poll();
+
+        assert.deepEqual(scenario.callbacks.map(({ event }) => event.event), ['work.webhook_test'],
+            'A later native conversation is not the original Work result.');
+
+        await scenario.rpc('work_continue', {
+            jobId: job.jobId, message: 'Add reading categories', requestId: 'late-pair-followup',
+        });
+        await scenario.finish(job.jobId, { fromState: 'running', reason: 'completed' });
+        assert.deepEqual(scenario.callbacks.map(({ event }) => event.event), ['work.webhook_test', 'work.turn_finished']);
+    } finally {
+        await scenario.close();
+    }
+});
+
 test('an assistant reading only the first text block can pair the original Job and receive completion', async () => {
     const isolated = new FirstJobPairingScenario();
 
@@ -551,6 +581,14 @@ test('native communication turns do not notify the previous Work requester, but 
         await scenario.restartGateway();
         await scenario.finish(jobId, { fromState: 'running', reason: 'completed' });
 
+        // A native permission question belongs to the native conversation, not to the previous Work.
+        scenario.transition(jobId, 'needs_input', { reason: 'approval' });
+        await scenario.gateway.notifications.poll();
+        scenario.transition(jobId, 'running', { reason: 'running' });
+        await scenario.finish(jobId, { fromState: 'running', reason: 'completed' });
+
+        assert.equal(scenario.callbacks.filter(({ event }) => event.event === 'work.needs_input').length, 0);
+
         await scenario.verifyContinued(second, jobId, 'actual-followup');
         await scenario.finish(jobId, { fromState: 'running', reason: 'completed' });
 
@@ -558,6 +596,33 @@ test('native communication turns do not notify the previous Work requester, but 
             [jobId, 'Bearer work-owner-key'], [jobId, 'Bearer next-owner-key'],
         ], 'Native communication must not produce Work completion notifications.');
         assert.equal(scenario.jobs.size, 1);
+    } finally {
+        await scenario.close();
+    }
+});
+
+test('delegated Work remains open across restart until the coordinator finishes', async () => {
+    const scenario = new SharedContinuationScenario();
+
+    try {
+        await scenario.start();
+        const route = await scenario.registerBot('coordinator-owner');
+        const { job: { jobId } } = await scenario.startJob(route);
+        const job = scenario.jobs.get(jobId);
+        job.waitingOnDelegatedWork = true;
+        await scenario.finish(jobId, { fromState: 'running', reason: 'waiting_on_delegated_work' });
+
+        assert.deepEqual(scenario.completionRecipients(), [], 'Child work is not the coordinator result.');
+
+        await scenario.restartGateway();
+        job.waitingOnDelegatedWork = false;
+        await scenario.finish(jobId, { type: 'turn_finished', fromState: 'idle', reason: 'completed' });
+
+        assert.deepEqual(scenario.completionRecipients(), [[jobId, 'Bearer coordinator-owner-key']],
+            'An automatic delegated Work resume must still notify its original requester.');
+
+        await scenario.finish(jobId, { type: 'turn_finished', fromState: 'idle', reason: 'completed' });
+        assert.deepEqual(scenario.completionRecipients(), [[jobId, 'Bearer coordinator-owner-key']]);
     } finally {
         await scenario.close();
     }
