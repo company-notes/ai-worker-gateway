@@ -457,6 +457,7 @@ export class JobNotificationService {
 
     async _collect(events, routeFor = (event) => this.store.data.jobs[event.jobId], historical = false) {
         const notifications = [];
+
         for (const event of events) {
             if (!this._isNotificationEvent(event) ||
                 typeof event.jobId !== 'string' || !jobIdPattern.test(event.jobId)) {
@@ -464,6 +465,7 @@ export class JobNotificationService {
             }
             const profileId = routeFor(event);
             const profile = profileId && this.store.profileFor(profileId);
+
             if (!profile || profile.preference !== 'on' || !profile.webhook ||
                 (event.at && profile.enabledAt && event.at < profile.enabledAt) ||
                 Number(event.cursor) <= Number(this.store.data.initialCursors?.[event.jobId] ?? 0)) {
@@ -500,6 +502,7 @@ export class JobNotificationService {
             const feed = await this._feed(cursor);
             const deferred = [];
             const ready = [];
+
             for (const event of feed.events) {
                 (Object.hasOwn(this.store.data.handoffs, event.jobId) ? deferred : ready).push(event);
             }
@@ -508,6 +511,7 @@ export class JobNotificationService {
             if (feed.hasMore && feed.nextCursor === cursor) {
                 throw new Error('Work feed cursor did not advance.');
             }
+
             if (feed.events.length || feed.nextCursor !== cursor) {
                 await this.store.stageEvents(notifications, feed.nextCursor, deferred);
             }
