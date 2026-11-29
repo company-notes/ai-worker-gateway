@@ -196,6 +196,7 @@ export class NotificationStore {
         }
 
         profile.scope = scope;
+
         for (const [jobId, profileId] of Object.entries(state.jobs)) {
             if (profileId === id && !state.jobScopes[jobId]) {
                 state.jobScopes[jobId] = scope;
@@ -332,6 +333,7 @@ export class NotificationStore {
             if (state.jobs[jobId] && state.jobs[jobId] !== id) {
                 throw new Error('The job is already associated with a different assistant.');
             }
+
             state.jobs[jobId] = id;
             const scope = state.profiles[id].scope;
             if (scope) {
@@ -373,6 +375,7 @@ export class NotificationStore {
         if (!/^\d{1,15}$/.test(cursor)) {
             throw new Error('Invalid worker feed position.');
         }
+
         await this.change((state) => {
             this._stageNotifications(state, items);
 
