@@ -17,9 +17,11 @@ export class WorkNotificationAttribution {
             (event.type === 'state_changed' && event.fromState === 'queued' && event.toState === 'dispatching')) {
             return { phase: Active, notify: false };
         }
+
         if (event.type === 'delegated_work_ended') {
             return { phase: Idle, notify: false };
         }
+
         if (event.type === 'turn_finished' ||
             (event.type === 'state_changed' && event.fromState === 'idle' &&
                 ['running', 'needs_input'].includes(event.toState))) {
@@ -41,6 +43,7 @@ export class WorkNotificationAttribution {
         const events = (job.recentEvents ?? []).filter((event) =>
             event.jobId === job.jobId && /^\d{1,15}$/.test(event.cursor))
             .sort((a, b) => Number(a.cursor) - Number(b.cursor));
+
         let phase = ['queued', 'dispatching'].includes(job.state) ? this.Phase.Active : this.Phase.Idle;
         let outcome = null;
 

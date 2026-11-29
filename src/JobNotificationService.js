@@ -449,6 +449,7 @@ export class JobNotificationService {
                 Number(event.cursor) <= Number(this.store.data.initialCursors?.[event.jobId] ?? 0)) {
                 continue;
             }
+
             const profileId = routeFor(event);
             if (!profileId) {
                 continue;
@@ -458,6 +459,7 @@ export class JobNotificationService {
                 WorkNotificationAttribution.Phase.Idle;
             const observed = WorkNotificationAttribution.observe(phase, event);
             turnChanges[event.jobId] = observed.phase;
+
             const profile = this.store.profileFor(profileId);
             if (!observed.notify || !profile || profile.preference !== 'on' || !profile.webhook ||
                 (event.at && profile.enabledAt && event.at < profile.enabledAt)) {

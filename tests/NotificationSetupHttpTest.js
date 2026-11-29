@@ -608,6 +608,7 @@ test('delegated Work remains open across restart until the coordinator finishes'
         await scenario.start();
         const route = await scenario.registerBot('coordinator-owner');
         const { job: { jobId } } = await scenario.startJob(route);
+
         const job = scenario.jobs.get(jobId);
         job.waitingOnDelegatedWork = true;
         await scenario.finish(jobId, { fromState: 'running', reason: 'waiting_on_delegated_work' });

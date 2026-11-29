@@ -54,6 +54,7 @@ export class NotificationStore {
         }
         data.jobScopes ??= {};
         data.handoffs ??= {};
+
         if (!data.workTurns) {
             data.workTurns = {};
             if (Object.keys(data.jobs).length > 0) {
@@ -336,6 +337,7 @@ export class NotificationStore {
         if (!/^[0-9a-z]{6,32}$/.test(jobId)) {
             throw new Error('Invalid worker job reference.');
         }
+
         await this.change((state) => {
             if (!state.profiles[id]) {
                 throw new Error('Unknown assistant.');

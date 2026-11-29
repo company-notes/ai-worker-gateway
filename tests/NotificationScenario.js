@@ -198,6 +198,7 @@ export class NotificationScenario {
     transition(jobID, toState, event = {}) {
         const job = this.jobs.get(jobID);
         assert.ok(job, 'Only an existing Job can change state.');
+
         const fromState = job.state;
         job.state = toState;
 
