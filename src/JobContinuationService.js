@@ -145,6 +145,7 @@ export class JobContinuationService {
         }
 
         const fingerprint = JobContinuationService.fingerprint(args);
+
         if (pending) {
             if (pending.profileId !== profileId || pending.fingerprint !== fingerprint) {
                 throw new Error('An earlier continuation is unconfirmed. Inspect the original Job and retry it using the same assistant and requestId; do not start another Job.');
