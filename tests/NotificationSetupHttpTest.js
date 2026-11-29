@@ -546,11 +546,7 @@ test('native communication turns do not notify the previous Work requester, but 
         await scenario.finish(jobId, { type: 'turn_finished', fromState: 'idle', reason: 'completed' });
 
         // A longer native turn can be observed running before it finishes.
-        const job = scenario.jobs.get(jobId);
-        job.state = 'running';
-        scenario.events.push({ cursor: String(scenario.events.length + 1), jobId,
-            type: 'state_changed', fromState: 'idle', toState: 'running', reason: 'turn_started',
-            at: new Date().toISOString() });
+        scenario.transition(jobId, 'running', { reason: 'turn_started' });
         await scenario.gateway.notifications.poll();
         await scenario.restartGateway();
         await scenario.finish(jobId, { fromState: 'running', reason: 'completed' });
