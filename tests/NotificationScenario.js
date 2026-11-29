@@ -76,6 +76,8 @@ export class NotificationScenario {
             const job = { jobId: 'routedjob' + (this.jobs.size + 1), state: 'queued', title: args.task };
             this.jobs.set(job.jobId, job);
             this.starts.set(args.requestId, job.jobId);
+            this.events.push({ cursor: String(this.events.length + 1), jobId: job.jobId,
+                type: 'created', fromState: null, toState: 'queued', at: new Date().toISOString() });
             this.dispatches.push({ name, args });
 
             return this._toolResult({ job, created: true });
@@ -193,13 +195,19 @@ export class NotificationScenario {
         return { status: response.status, body: await response.json() };
     }
 
-    complete(jobID, event = {}) {
+    transition(jobID, toState, event = {}) {
         const job = this.jobs.get(jobID);
-        assert.ok(job, 'Only an existing Job can finish.');
-        job.state = 'idle';
+        assert.ok(job, 'Only an existing Job can change state.');
+
+        const fromState = job.state;
+        job.state = toState;
 
         this.events.push({ cursor: String(this.events.length + 1), jobId: jobID,
-            type: 'state_changed', toState: 'idle', at: new Date().toISOString(), ...event });
+            type: 'state_changed', fromState, toState, at: new Date().toISOString(), ...event });
+    }
+
+    complete(jobID, event = {}) {
+        this.transition(jobID, 'idle', event);
     }
 
     async finish(jobID, event = {}) {

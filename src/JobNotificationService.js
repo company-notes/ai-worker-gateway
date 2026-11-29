@@ -1,12 +1,12 @@
 import { randomBytes } from 'node:crypto';
 import { NotificationStore } from './NotificationStore.js';
 import { JobContinuationService } from './JobContinuationService.js';
+import { WorkNotificationAttribution } from './WorkNotificationAttribution.js';
 import { validateWebhook, WebhookError, WebhookSender } from './WebhookSender.js';
 
 const intervalMs = 30_000;
 const setupTtlMs = 10 * 60_000;
 const attachmentTtlMs = 30 * 60_000;
-const notifyingStates = new Set(['idle', 'needs_input', 'failed', 'cancelled']);
 const jobIdPattern = /^[0-9a-z]{6,32}$/;
 
 function html(text) {
@@ -322,21 +322,13 @@ export class JobNotificationService {
             throw new Error('The originally dispatched Job could not be verified.');
         }
 
-        let initial = null;
-
-        if (notifyingStates.has(job.state) && job.waitingOnDelegatedWork !== true) {
-            const event = (job.recentEvents ?? []).filter((item) =>
-                item.jobId === job.jobId && this._isNotificationEvent(item) &&
-                item.toState === job.state && /^\d{1,15}$/.test(item.cursor))
-                .sort((a, b) => Number(b.cursor) - Number(a.cursor))[0];
-
-            if (event) {
-                initial = this._notification(null, { name: '助理' }, job, event);
-            }
-        }
+        const attribution = WorkNotificationAttribution.history(job);
+        const initial = attribution.initial
+            ? this._notification(null, { name: '助理' }, job, attribution.initial) : null;
 
         ticket.notificationRouteId = await this.store.createRoute({
             name: '助理', webhook, enabledAt, jobId: attachment.jobId, initial, setupId: ticket.setupId,
+            turnPhase: attribution.phase, baselineCursor: attribution.cursor,
         });
 
         this.attachments.delete(token);
@@ -448,40 +440,42 @@ export class JobNotificationService {
         };
     }
 
-    _isNotificationEvent(event) {
-        // Fleet can observe an entire external turn between two idle checks.
-        // State transitions already have their own event, so only handle same-state turn_finished here.
-        return (event.type === 'state_changed' && notifyingStates.has(event.toState)) ||
-            (event.type === 'turn_finished' && event.fromState === 'idle' && event.toState === 'idle');
-    }
-
     async _collect(events, routeFor = (event) => this.store.data.jobs[event.jobId], historical = false) {
         const notifications = [];
+        const turnChanges = {};
 
         for (const event of events) {
-            if (!this._isNotificationEvent(event) ||
-                typeof event.jobId !== 'string' || !jobIdPattern.test(event.jobId)) {
+            if (typeof event.jobId !== 'string' || !jobIdPattern.test(event.jobId) ||
+                Number(event.cursor) <= Number(this.store.data.initialCursors?.[event.jobId] ?? 0)) {
                 continue;
             }
-            const profileId = routeFor(event);
-            const profile = profileId && this.store.profileFor(profileId);
 
-            if (!profile || profile.preference !== 'on' || !profile.webhook ||
-                (event.at && profile.enabledAt && event.at < profile.enabledAt) ||
-                Number(event.cursor) <= Number(this.store.data.initialCursors?.[event.jobId] ?? 0)) {
+            const profileId = routeFor(event);
+            if (!profileId) {
+                continue;
+            }
+
+            const phase = turnChanges[event.jobId] ?? this.store.data.workTurns[event.jobId] ??
+                WorkNotificationAttribution.Phase.Idle;
+            const observed = WorkNotificationAttribution.observe(phase, event);
+            turnChanges[event.jobId] = observed.phase;
+
+            const profile = this.store.profileFor(profileId);
+            if (!observed.notify || !profile || profile.preference !== 'on' || !profile.webhook ||
+                (event.at && profile.enabledAt && event.at < profile.enabledAt)) {
                 continue;
             }
 
             const job = (await this.upstream.callTool('work_status', { jobId: event.jobId })).structuredContent;
             if (!job || job.jobId !== event.jobId || (!historical && job.state !== event.toState) ||
-                event.reason === 'waiting_on_delegated_work' ||
                 (job.state === event.toState && job.waitingOnDelegatedWork === true)) {
                 continue;
             }
 
             notifications.push(this._notification(profileId, profile, { ...job, state: event.toState }, event));
         }
-        return notifications;
+
+        return { notifications, turnChanges };
     }
 
     async poll() {
@@ -507,13 +501,13 @@ export class JobNotificationService {
                 (Object.hasOwn(this.store.data.handoffs, event.jobId) ? deferred : ready).push(event);
             }
 
-            const notifications = await this._collect(ready);
+            const { notifications, turnChanges } = await this._collect(ready);
             if (feed.hasMore && feed.nextCursor === cursor) {
                 throw new Error('Work feed cursor did not advance.');
             }
 
             if (feed.events.length || feed.nextCursor !== cursor) {
-                await this.store.stageEvents(notifications, feed.nextCursor, deferred);
+                await this.store.stageEvents(notifications, feed.nextCursor, deferred, turnChanges);
             }
             if (!feed.hasMore) {
                 return;
@@ -526,10 +520,10 @@ export class JobNotificationService {
     async finishHandoff(jobId, profileId = this.store.data.jobs[jobId], boundary) {
         const previous = this.store.data.jobs[jobId];
         const handoff = this.store.data.handoffs[jobId];
-        const notifications = await this._collect(handoff.events, (event) =>
+        const { notifications, turnChanges } = await this._collect(handoff.events, (event) =>
             boundary !== undefined && Number(event.cursor) > Number(boundary) ? profileId : previous, true);
 
-        await this.store.finishHandoff(jobId, profileId, notifications);
+        await this.store.finishHandoff(jobId, profileId, notifications, turnChanges);
     }
 
     async _poll() {

@@ -2,6 +2,7 @@ import { createCipheriv, createDecipheriv, createHmac, randomBytes, randomUUID, 
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { AssistantIdentity } from './AssistantIdentity.js';
+import { WorkNotificationAttribution } from './WorkNotificationAttribution.js';
 
 const version = 1;
 const pairingReceiptTtlMs = 30 * 24 * 60 * 60_000;
@@ -15,7 +16,7 @@ export class NotificationStore {
         this.data = {
             version, cursor: '0', profiles: {
                 default: { name: '預設助理', tokenHash: null, preference: 'unset', webhook: null, enabledAt: null },
-            }, jobs: {}, jobScopes: {}, handoffs: {}, pending: [], initialCursors: {}, pairingReceipts: {},
+            }, jobs: {}, jobScopes: {}, handoffs: {}, workTurns: {}, pending: [], initialCursors: {}, pairingReceipts: {},
         };
         this.writer = Promise.resolve();
     }
@@ -53,6 +54,13 @@ export class NotificationStore {
         }
         data.jobScopes ??= {};
         data.handoffs ??= {};
+
+        if (!data.workTurns) {
+            data.workTurns = {};
+            if (Object.keys(data.jobs).length > 0) {
+                console.warn('Existing Job routes preserved; pre-upgrade turn attribution is unknown. Inspect any in-flight work.');
+            }
+        }
 
         return data;
     }
@@ -300,10 +308,13 @@ export class NotificationStore {
                     throw new Error('The job is already associated with a different assistant.');
                 }
                 state.jobs[settings.jobId] = profileId;
+                state.workTurns[settings.jobId] = settings.turnPhase;
 
-                if (settings.initial) {
+                if (settings.baselineCursor !== undefined) {
                     state.initialCursors ??= {};
-                    state.initialCursors[settings.jobId] = settings.initial.id;
+                    state.initialCursors[settings.jobId] = settings.baselineCursor;
+                }
+                if (settings.initial) {
                     state.pending.push({ ...settings.initial, profileId });
                 }
             }
@@ -326,6 +337,7 @@ export class NotificationStore {
         if (!/^[0-9a-z]{6,32}$/.test(jobId)) {
             throw new Error('Invalid worker job reference.');
         }
+
         await this.change((state) => {
             if (!state.profiles[id]) {
                 throw new Error('Unknown assistant.');
@@ -334,7 +346,11 @@ export class NotificationStore {
                 throw new Error('The job is already associated with a different assistant.');
             }
 
+            if (!state.jobs[jobId]) {
+                state.workTurns[jobId] = WorkNotificationAttribution.Phase.Active;
+            }
             state.jobs[jobId] = id;
+
             const scope = state.profiles[id].scope;
             if (scope) {
                 state.jobScopes[jobId] = scope;
@@ -363,21 +379,23 @@ export class NotificationStore {
         }
     }
 
-    async finishHandoff(jobId, profileId, items) {
+    async finishHandoff(jobId, profileId, items, turnChanges) {
         await this.change((state) => {
             state.jobs[jobId] = profileId;
+            Object.assign(state.workTurns, turnChanges);
             this._stageNotifications(state, items);
             delete state.handoffs[jobId];
         });
     }
 
-    async stageEvents(items, cursor, deferred = []) {
+    async stageEvents(items, cursor, deferred, turnChanges) {
         if (!/^\d{1,15}$/.test(cursor)) {
             throw new Error('Invalid worker feed position.');
         }
 
         await this.change((state) => {
             this._stageNotifications(state, items);
+            Object.assign(state.workTurns, turnChanges);
 
             for (const event of deferred) {
                 const handoff = state.handoffs[event.jobId];
