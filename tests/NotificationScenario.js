@@ -17,6 +17,7 @@ export class NotificationScenario {
         this.events = [];
         this.dispatches = [];
         this.continuations = new Map();
+        this.starts = new Map();
     }
 
     async _readJSON(request) {
@@ -67,8 +68,14 @@ export class NotificationScenario {
 
         if (name === 'work_start') {
             assert.equal(args.notificationRouteId, undefined, 'Private route must be removed before Fleet dispatch.');
+            const priorJob = this.starts.get(args.requestId);
+            if (priorJob) {
+                return this._toolResult({ job: this.jobs.get(priorJob), created: false });
+            }
+
             const job = { jobId: 'routedjob' + (this.jobs.size + 1), state: 'queued', title: args.task };
             this.jobs.set(job.jobId, job);
+            this.starts.set(args.requestId, job.jobId);
             this.dispatches.push({ name, args });
 
             return this._toolResult({ job, created: true });
