@@ -53,7 +53,7 @@ Bot ID 或 Agent Address 是通知路由識別，不是身分驗證憑證。同�
 3. 只有接收端已建立並核對後（或真正不支援 Webhook 的 Agent Address 客戶端），未配對時才呼叫 `worker_provider_pair`。已配對（包括離線）時使用 `worker_provider_status` 回傳的 `authorizationURL`，不再申請 Worker code；離線時自己的註冊狀態是未知，不可聲稱已註冊或尚未註冊。若自己的通知已確知設定妥當，只需恢復原 Worker 服務。
 4. **交接前檢查**：直接在聊天中提供可點擊連結 **[連接 AI Worker](authorizationURL)**、獨立可複製的完整 `assistantIdentity` JSON、實際完整 Webhook URL、Webhook Key 所在的 Routine 管理介面位置及標頭（例如 Authorization: Bearer），未配對時另給一次性 `pairingCode`。使用實際值，不給範例值。使用者在自己的 Windows 開啟連結並啟動 Nuwa Studio，填寫資料及確認授權。Key 由使用者直接複製到本機表單，不得貼入聊天。**不得呼叫 Computer Use、瀏覽器、xdg-open、遠端桌面或代填表單；不要要求使用者接管助理的電腦。** 若需說明平台 UI，以文字提供操作位置。
 5. 使用者授權後，實際呼叫 `worker_provider_status` 與 `worker_notification_status({assistantIdentity})`，確認 Worker 已配對且在線及本助理 `registered=true`；Bot 必須 `enabled=true` 並核對實際測試通知。若 Webhook 測試失敗，在同一本機頁面補正，不重取 Worker code。不在助理內保存通知 token、setupId 或 routeId。
-6. 每次新派工與續作必須傳入自己的 `assistantIdentity`（`work_start`、`worker_task_start`、`work_continue`）。Studio 查詢已註冊的路由、Gateway 驗證並綁定 Job；原版 Fleet 呼叫保持原樣。缺少識別或未註冊時拒絕派工；續作需核對原 Job 所屬路由。核對 `notificationBound=true` 才承諾自動通知。真正無 Webhook 的 Agent Address 手動模式不承諾通知，不再詢問通知偏好。
+6. 每次新派工與續作必須傳入自己的 `assistantIdentity`（`work_start`、`worker_task_start`、`work_continue`）。Studio 查詢已註冊的路由，Gateway 驗證連線授權與本輪通知接收端；原版 Fleet 呼叫保持原樣。缺少識別或未註冊時拒絕派工。同一已核對 OAuth 連線內的助理可以接續彼此的 Job，不必取得原助理身分；跨助理續作以原 Job 處於 `idle`、未等待委派工作且使用文字指令為條件。Gateway 保留原 Job，將新一輪確認開始後的通知送給本輪交辦者；已保存的舊通知仍送原接收端。核對本次回傳的 `notificationBound=true` 才承諾自動通知。舊版已註冊助理若尚未恢復連線範圍，請原助理先執行自己的通知狀態查詢，不必重新配對或建立 Routine。真正無 Webhook 的 Agent Address 手動模式不承諾通知，不再詢問通知偏好。
 
 ### Rakazo 通知接收端（Session Router 可獨立安裝）
 
@@ -79,11 +79,11 @@ Bot ID 或 Agent Address 是通知路由識別，不是身分驗證憑證。同�
 
 1. 確認 Gateway MCP 可用；先讀工具描述和實際授權能力。不要把使用者未提到的底層產品或 ID 當成必備參數。
 2. 判斷意圖：只是查進度、不建立工作；明確說「繼續／修改剛才的工作」時先找原 Job；要求新成果、獨立任務時才考慮新 Job。若正式公司工作系統已授權，先確認相關 Card／Ticket 與驗收條件。
-3. 找 Job：查詢可見的 work_list、work_status、work_messages（或 Gateway 提供的等價工具）。如果有且只有一個正確、可續作的 Job，使用 work_continue，保留 Job ID；若多個候選，詢問一個區分問題；終態失敗或取消 Job 不可假裝續活。
+3. 找 Job：查詢可見的 work_list、work_status、work_messages（或 Gateway 提供的等價工具）。如果有且只有一個正確、可續作的 Job，使用 `work_continue` 與自己的識別，保留 Job ID、Thread、Worktree 及 Git 歷史，不因最初建立者是其他助理而另建工作。若多個候選，詢問一個區分問題；終態失敗或取消 Job 不可假裝續活。**續作被拒絕、忙碌或結果不明時，不得改呼叫 `work_start`、`worker_task_start` 或另建 Job 作為替代。** 報告真實阻斷；結果不明只允許以同一身分、同一 requestId 及相同參數確認原請求。只有使用者明確要求獨立新成果時才建立新 Job。
 4. 對獨立新工作，檢查 fleet_status、fleet_projects 或同等 Workspace 發現能力，選擇**適合任務且已授權**的執行目的地。新話題不必然建立新的 Project；已有適當 Workspace 時，在同一 Workspace 開新的 Job。
 5. 如果找不到合適的執行空間，先檢查 Gateway 是否提供且管理員已啟用 `worker_workspace_ensure`（或等價的受控 Workspace Provisioning）。若有，為這個獨立工作取穩定且具區辨性的英文小寫 slug，**優先先不傳 `modelSelection`**，呼叫 `worker_workspace_ensure({name, requestId, title?})`，讓已設定的原版 Fleet Project／Host、T3 Project 預設模型生效；不得只因助理自己偏好就挑 Sonnet、High 或其他付費模型。如果工具明確回報「沒有 launch model」，先使用 `fleet_models` 確認可用模型與選項；**使用者先前已指定的模型優先**。否則，若能確切知道目前助理自己正在使用的模型，且該 Provider／模型的實際 ID 在該 Host 的 `fleet_models` 完全吻合並獲授權，才可沿用助理本身的模型；**無法確定或不相容時詢問使用者選哪個**，或請管理員在 Fleet Host 設定 `defaultModelSelection`。不得猜測顯示名稱、不自動改用 Sonnet High、也不得把助理的聊天模型名稱直接當作 T3 可執行的模型 ID。只有管理員已鎖定或使用者明確授權的模型，才以精確的 Provider／模型與需要的選項作為 `worker_workspace_ensure` 的 `modelSelection`；Gateway 會驗證。只有回傳 `dispatchReady: true`，才使用回傳的 `target` 與可選 `modelSelection` 派工。`worker_workspace_prepare` 只建立資料夾，不能作為已註冊 Project。若缺少 Host、模型、Fleet 的新專案權限、Git 或註冊能力，明確回報阻斷；不能暗中落到 Pilot、無關客戶 Project 或任意 Scratch。
 6. 確認合法目的地之後，先完成上方 Worker 與通知授權檢查，再透過 Gateway 呼叫 `work_start` 或 `worker_task_start`，傳入完整工作、可驗收成果、限制和唯一 requestId。**沒有使用者指定或管理員鎖定模型時，不得自行挑選另一個 `modelSelection`**：正常應讓既有預設生效。若 Gateway 安裝時已複製 T3 Desktop 的 New threads 預設，對受控本機 Target 派工時 Gateway 會自動帶入該預設，原版 Fleet 的紀錄可能顯示 `source=explicit`；**這不代表助理自作主張挑了模型**。已有 `modelSelection` 的單次明確選擇仍優先，其他 Fleet Alias 繼續遵守自己的 Project／Host 預設。只有使用者明確指定，或先前 `worker_workspace_ensure` 由已核准的模型返回 `modelSelection` 時，才傳入該選擇；有 Fleet Host／Project 預設時，應省略模型參數讓預設生效。**Studio 連線每次派工必須傳入自己的 `assistantIdentity`，由系統自動綁定通知。** 既有直接 Gateway 連線僅能沿用已驗證的私有路由，不以共用金鑰或助理名字猜測接收端。除非使用者明確另有要求，Worker 應在每個完成階段安全保存 Git 版本；發生不確定回覆時重試必須使用**同一 requestId 和相同參數**。
-7. 拿到真正的 Job ID 後，確認**本 Job 已經在派工時完成通知路由綁定**，才可以說「這個工作結束會通知你」；若沒有綁定就如實回報，不宣稱會自動通知，也不重新派工或另行詢問通知偏好。用 work_status／work_messages／work_feed（或等價工具）追蹤；idle 只代表本輪停止，應查驗回覆、實際交付物與是否已保存 Git 版本；未保存且可以續作時由助理請 Worker 在原工作安全完成 Commit，不要請一般使用者決定。先使用 `worker_delivery_open`（若可用）直接打開已驗證的本機資料夾並回報 `folderPath`；只有需要可點擊開啟時才使用 `worker_delivery_link` 當備用。資料夾可查看不代表已驗收完成；檔案要獨立查核，不要因交付入口暫時異常就停止交付已驗證的內容。需核准或輸入時如實回報，不得假稱自動完成。
+7. 拿到真正的 Job ID 後，確認**本次交辦已完成對本助理的通知路由綁定**，且非舊請求重播，才可以說「這個工作結束會通知你」；若沒有綁定就如實回報，不宣稱會自動通知，也不重新派工或另行詢問通知偏好。用 work_status／work_messages／work_feed（或等價工具）追蹤；idle 只代表本輪停止，應查驗回覆、實際交付物與是否已保存 Git 版本；未保存且可以續作時由助理請 Worker 在原工作安全完成 Commit，不要請一般使用者決定。先使用 `worker_delivery_open`（若可用）直接打開已驗證的本機資料夾並回報 `folderPath`；只有需要可點擊開啟時才使用 `worker_delivery_link` 當備用。資料夾可查看不代表已驗收完成；檔案要獨立查核，不要因交付入口暫時異常就停止交付已驗證的內容。需核准或輸入時如實回報，不得假稱自動完成。
 8. 若要跨不同 Worker 或公司團隊交接，依正式工作系統與成果路徑移交；不要假設兩台機器可以共享同一個底層 Thread。
 
 ## 可選 Gateway 快捷工具
@@ -94,6 +94,7 @@ Bot ID 或 Agent Address 是通知路由識別，不是身分驗證憑證。同�
 
 - 「幫我做一個行銷成效追蹤工具」：查找適當 Workspace；若沒有但 Gateway 支援受控準備，準備並派工；若缺能力，明確指出阻斷，不得放入無關 Pilot。
 - 「剛才那個工具加 CSV 匯出」：續作唯一對應 Job，Job ID 不變。
+- 「另一位助理做的喝水工具加常用杯量」：在同一可信任連線內接續原 Job，保留原始 Thread 和 Worktree，通知本輪交辦助理；如暫時無法續作，報告阻斷而非重建。
 - 「另外規劃一支 30 秒產品影片」：建立另一個 Job；只有工作區確實不適用才另建 Workspace。
 - 「接著做昨天的網站」且有兩個符合的 Job：先問清楚，不任選一個。
 
