@@ -339,29 +339,6 @@ test('missing first Job token cannot create a misleading receiver-only pairing',
     }
 });
 
-test('a paired Job receives an idle-to-idle Fleet turn_finished event without duplicating earlier completions', async () => {
-    const isolated = new FirstJobPairingScenario();
-
-    try {
-        await isolated.start();
-        const started = await isolated.rpc('work_start', { task: 'Build a habit tracker', requestId: 'quick-turn-start' });
-        const { job, notificationSetupToken } = started.body.result.structuredContent;
-        const setup = await isolated.rpc('worker_notification_setup', { notificationSetupToken });
-        await isolated.authorize(setup.body.result.structuredContent.url);
-        await isolated.finish(job.jobId);
-
-        await isolated.finish(job.jobId, { type: 'turn_finished', fromState: 'idle' });
-
-        assert.deepEqual(isolated.callbacks.map((item) => item.event.event),
-            ['work.webhook_test', 'work.turn_finished', 'work.turn_finished'],
-            'Fleet can report a full turn completed between its own idle polls.');
-        await isolated.gateway.notifications.poll();
-        assert.equal(isolated.callbacks.length, 3);
-    } finally {
-        await isolated.close();
-    }
-});
-
 test('an assistant reading only the first text block can pair the original Job and receive completion', async () => {
     const isolated = new FirstJobPairingScenario();
 
@@ -554,6 +531,41 @@ class SharedContinuationScenario extends AssistantNotificationScenario {
             .map((item) => [item.event.jobId, item.authorization]);
     }
 }
+
+test('native communication turns do not notify the previous Work requester, but a new Work continuation does', async () => {
+    const scenario = new SharedContinuationScenario();
+
+    try {
+        await scenario.start();
+        const first = await scenario.registerBot('work-owner');
+        const second = await scenario.registerBot('next-owner');
+        const { job: { jobId } } = await scenario.startJob(first);
+        await scenario.finish(jobId, { fromState: 'running', reason: 'completed' });
+
+        // A Relay reply can start and finish between two Fleet observations.
+        await scenario.finish(jobId, { type: 'turn_finished', fromState: 'idle', reason: 'completed' });
+
+        // A longer native turn can be observed running before it finishes.
+        const job = scenario.jobs.get(jobId);
+        job.state = 'running';
+        scenario.events.push({ cursor: String(scenario.events.length + 1), jobId,
+            type: 'state_changed', fromState: 'idle', toState: 'running', reason: 'turn_started',
+            at: new Date().toISOString() });
+        await scenario.gateway.notifications.poll();
+        await scenario.restartGateway();
+        await scenario.finish(jobId, { fromState: 'running', reason: 'completed' });
+
+        await scenario.verifyContinued(second, jobId, 'actual-followup');
+        await scenario.finish(jobId, { fromState: 'running', reason: 'completed' });
+
+        assert.deepEqual(scenario.completionRecipients(), [
+            [jobId, 'Bearer work-owner-key'], [jobId, 'Bearer next-owner-key'],
+        ], 'Native communication must not produce Work completion notifications.');
+        assert.equal(scenario.jobs.size, 1);
+    } finally {
+        await scenario.close();
+    }
+});
 
 test('delayed earlier completions retain their recipient across cross-assistant handoff, restart and replay', async () => {
     const scenario = new SharedContinuationScenario();
