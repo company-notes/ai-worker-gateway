@@ -219,6 +219,7 @@ export class WorkerGateway {
 
     async _handleMCP(payload, protocolVersion) {
         const extensionNames = new Set(this._extensionTools().map((tool) => tool.name));
+
         if (payload.method === 'tools/call' && extensionNames.has(payload.params?.name)) {
             const result = await this._handleExtension(payload);
             return { status: 200, body: JSON.stringify(result), contentType: 'application/json' };
@@ -246,10 +247,12 @@ export class WorkerGateway {
                 contentType: 'application/json',
             };
         }
+
         const forwarded = directStart && route.notificationRouteId
             ? { ...payload, params: { ...payload.params, arguments: route.cleaned } }
             : payload;
         const upstreamResponse = await this.upstream.forward(forwarded, protocolVersion);
+
         if (directStart && upstreamResponse.status === 200 &&
             upstreamResponse.contentType.includes('application/json')) {
             const message = JSON.parse(upstreamResponse.body);
