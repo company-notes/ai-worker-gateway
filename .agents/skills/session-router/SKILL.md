@@ -42,7 +42,7 @@ description: 當使用者交辦工具、網站、行銷分析、報告或修改�
 {"type":"agentAddress","address":"<actual own canonical Agent Address>"}
 ```
 
-Bot ID 或 Agent Address 是通知路由識別，不是身分驗證憑證。同一 OAuth grant 的不同 Bot 可以共享 Worker，前提是彼此信任；不能將任意 Bot ID 當成可信身分。Gateway 只接受在本機經使用者授權的對應接收端；不透過 MCP 修改 Webhook。不同 OAuth grant 仍隔離。
+Bot ID 或 Agent Address 是通知路由識別，不是身分驗證憑證。同一 OAuth grant 的不同 Bot 可以共享 Worker，前提是彼此信任；不能將任意 Bot ID 當成可信身分。Gateway 只接受在本機經使用者授權的對應接收端；不透過 MCP 修改 Webhook。不同 OAuth grant 的連線及通知仍隔離；只有本機擁有人明確核准共享的連線，才允許彼此接續已授權的 Job。
 
 ### 連接與派工
 
@@ -50,10 +50,10 @@ Bot ID 或 Agent Address 是通知路由識別，不是身分驗證憑證。同�
 
 1. 呼叫 `worker_provider_status`，取得自己的 `assistantIdentity`。Bot 識別 JSON 必須有 type、platform、botId 三個欄位，不能只回傳 botId。已配對且在線時查 `worker_notification_status({assistantIdentity})`。已註冊且通知已啟用的 Bot 直接使用原設定。沒有 Bot ID 且確實沒有 Webhook 能力的 Agent Address 客戶端（例如 Codex），若已註冊可使用手動查詢模式。
 2. **Rakazo 不得使用 Agent Address 手動模式。** OpenMausBot、GrokBot 也應使用自己的 Bot ID 與原生 Webhook，不因 Worker 離線而切換模式。尚未配對、未註冊，或因離線無法確認自己的註冊時，當輪先用助理平台原生工具準備自己的接收端。已配對但離線時仍須先建立或核對自己的 Webhook Routine；不需等 Worker 上線才能執行 `schedule_list`、`schedule_create`。依下節核對實際建立結果及完整 HTTPS URL、金鑰所在位置。不要把「請自行建立 Routine」當成完成。若原生工具缺失、被拒絕或接收端不能確認，說明確切阻斷，停止授權交接；不可改用空白 Webhook 繞過。保留原有 Wake 和其他助理的 Routine。
-3. 只有接收端已建立並核對後（或真正不支援 Webhook 的 Agent Address 客戶端），未配對時才呼叫 `worker_provider_pair`。已配對（包括離線）時使用 `worker_provider_status` 回傳的 `authorizationURL`，不再申請 Worker code；離線時自己的註冊狀態是未知，不可聲稱已註冊或尚未註冊。若自己的通知已確知設定妥當，只需恢復原 Worker 服務。
-4. **交接前檢查**：直接在聊天中提供可點擊連結 **[連接 AI Worker](authorizationURL)**、獨立可複製的完整 `assistantIdentity` JSON、實際完整 Webhook URL、Webhook Key 所在的 Routine 管理介面位置及標頭（例如 Authorization: Bearer），未配對時另給一次性 `pairingCode`。使用實際值，不給範例值。使用者在自己的 Windows 開啟連結並啟動 Nuwa Studio，填寫資料及確認授權。Key 由使用者直接複製到本機表單，不得貼入聊天。**不得呼叫 Computer Use、瀏覽器、xdg-open、遠端桌面或代填表單；不要要求使用者接管助理的電腦。** 若需說明平台 UI，以文字提供操作位置。
+3. 只有接收端已建立並核對後（或真正不支援 Webhook 的 Agent Address 客戶端），未配對時才呼叫 `worker_provider_pair`。已配對（包括離線）時使用 `worker_provider_status` 回傳的 `authorizationURL` 與本連線的 `connectionID`，不再申請 Worker code；離線時自己的註冊狀態是未知，不可聲稱已註冊或尚未註冊。若自己的通知已確知設定妥當，只需恢復原 Worker 服務。
+4. **交接前檢查**：直接在聊天中提供可點擊連結 **[連接 AI Worker](authorizationURL)**、獨立可複製的完整 `assistantIdentity` JSON、實際完整 Webhook URL、Webhook Key 所在的 Routine 管理介面位置及標頭（例如 Authorization: Bearer），未配對時另給一次性 `pairingCode`；已配對時另給實際 `connectionID`（不是憑證），讓 Studio 明確選定本 OAuth 連線，絕不沿用其他連線。使用實際值，不給範例值。若擁有人要跨平台接手既有工作，可在本機授權頁明確核准與當前已授權連線共享 Job 續作；預設不共享，不代為勾選。使用者在自己的 Windows 開啟連結並啟動 Nuwa Studio，填寫資料及確認授權。Key 由使用者直接複製到本機表單，不得貼入聊天。**不得呼叫 Computer Use、瀏覽器、xdg-open、遠端桌面或代填表單；不要要求使用者接管助理的電腦。** 若需說明平台 UI，以文字提供操作位置。
 5. 使用者授權後，實際呼叫 `worker_provider_status` 與 `worker_notification_status({assistantIdentity})`，確認 Worker 已配對且在線及本助理 `registered=true`；Bot 必須 `enabled=true` 並核對實際測試通知。若 Webhook 測試失敗，在同一本機頁面補正，不重取 Worker code。不在助理內保存通知 token、setupId 或 routeId。
-6. 每次新派工與續作必須傳入自己的 `assistantIdentity`（`work_start`、`worker_task_start`、`work_continue`）。Studio 查詢已註冊的路由，Gateway 驗證連線授權與本輪通知接收端；原版 Fleet 呼叫保持原樣。缺少識別或未註冊時拒絕派工。同一已核對 OAuth 連線內的助理可以接續彼此的 Job，不必取得原助理身分；跨助理續作以原 Job 處於 `idle`、未等待委派工作且使用文字指令為條件。Gateway 保留原 Job，將新一輪確認開始後的通知送給本輪交辦者；已保存的舊通知仍送原接收端。核對本次回傳的 `notificationBound=true` 才承諾自動通知。舊版已註冊助理若尚未恢復連線範圍，請原助理先執行自己的通知狀態查詢，不必重新配對或建立 Routine。真正無 Webhook 的 Agent Address 手動模式不承諾通知，不再詢問通知偏好。
+6. 每次新派工與續作必須傳入自己的 `assistantIdentity`（`work_start`、`worker_task_start`、`work_continue`）。Studio 查詢已註冊的路由，Gateway 驗證連線授權與本輪通知接收端；原版 Fleet 呼叫保持原樣。缺少識別或未註冊時拒絕派工。同一已核對 OAuth 連線內的助理可以接續彼此的 Job；不同連線只有在本機擁有人明確核准這兩條連線共享時才可接手。不必取得原助理身分；跨助理續作以原 Job 處於 `idle`、未等待委派工作且使用文字指令為條件。Gateway 保留原 Job，將新一輪確認開始後的通知送給本輪交辦者；已保存的舊通知仍送原接收端。核對本次回傳的 `notificationBound=true` 才承諾自動通知。舊版已註冊助理若尚未恢復連線範圍，請原助理先執行自己的通知狀態查詢，不必重新配對或建立 Routine。真正無 Webhook 的 Agent Address 手動模式不承諾通知，不再詢問通知偏好。
 
 ### Rakazo 通知接收端（Session Router 可獨立安裝）
 
