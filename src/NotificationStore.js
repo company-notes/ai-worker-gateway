@@ -16,7 +16,7 @@ export class NotificationStore {
         this.data = {
             version, cursor: '0', profiles: {
                 default: { name: '預設助理', tokenHash: null, preference: 'unset', webhook: null, enabledAt: null },
-            }, jobs: {}, jobScopes: {}, handoffs: {}, workTurns: {}, pending: [], initialCursors: {}, pairingReceipts: {},
+            }, jobs: {}, jobScopes: {}, sharedScopes: [], handoffs: {}, workTurns: {}, pending: [], initialCursors: {}, pairingReceipts: {},
         };
         this.writer = Promise.resolve();
     }
@@ -53,6 +53,13 @@ export class NotificationStore {
             throw new Error('Webhook storage is invalid.');
         }
         data.jobScopes ??= {};
+        data.sharedScopes ??= [];
+
+        if (!Array.isArray(data.sharedScopes) || !data.sharedScopes.every((pair) =>
+            Array.isArray(pair) && pair.length === 2 && pair.every((scope) =>
+                typeof scope === 'string' && /^[a-f0-9]{64}$/.test(scope)) && pair[0] < pair[1])) {
+            throw new Error('Worker connection sharing storage is invalid.');
+        }
         data.handoffs ??= {};
 
         if (!data.workTurns) {
@@ -194,7 +201,45 @@ export class NotificationStore {
     }
 
     _connectionScope(connectionId) {
+        if (typeof connectionId !== 'string' || !/^[a-f0-9]{64}$/.test(connectionId)) {
+            throw new Error('Invalid authorized Worker connection.');
+        }
+
         return createHmac('sha256', this.secret).update('notification-scope:' + connectionId).digest('hex');
+    }
+
+    sharingScopes(connectionId, sharedConnections) {
+        if (sharedConnections === undefined) {
+            return undefined;
+        }
+
+        if (!Array.isArray(sharedConnections) || sharedConnections.length > 64 ||
+            new Set(sharedConnections).size !== sharedConnections.length ||
+            sharedConnections.includes(connectionId)) {
+            throw new Error('Select distinct existing Worker connections for sharing.');
+        }
+
+        return sharedConnections.map((connection) => this._connectionScope(connection));
+    }
+
+    permitsScope(requestScope, jobScope) {
+        if (!requestScope || !jobScope) {
+            return false;
+        }
+
+        return requestScope === jobScope || this.data.sharedScopes.some((pair) =>
+            pair.includes(requestScope) && pair.includes(jobScope));
+    }
+
+    _replaceSharing(state, scope, sharedScopes) {
+        if (sharedScopes === undefined) {
+            return;
+        }
+
+        state.sharedScopes = state.sharedScopes.filter((pair) => !pair.includes(scope));
+        for (const peer of sharedScopes) {
+            state.sharedScopes.push([scope, peer].sort());
+        }
     }
 
     _assignAssistantScope(state, id, scope) {
@@ -224,7 +269,7 @@ export class NotificationStore {
         return this.assistantStatus(connectionId, identity);
     }
 
-    async configureAssistant(connectionId, identity, webhook) {
+    async configureAssistant(connectionId, identity, webhook, sharedScopes) {
         const routeId = this.assistantRoute(connectionId, identity);
 
         await this.change((state) => {
@@ -233,7 +278,9 @@ export class NotificationStore {
             profile.manual = webhook === null;
             profile.scope = state.profiles[id]?.scope;
             state.profiles[id] = profile;
-            this._assignAssistantScope(state, id, this._connectionScope(connectionId));
+            const scope = this._connectionScope(connectionId);
+            this._assignAssistantScope(state, id, scope);
+            this._replaceSharing(state, scope, sharedScopes);
         });
 
         return this.assistantStatus(connectionId, identity);
