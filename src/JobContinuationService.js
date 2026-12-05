@@ -58,12 +58,14 @@ export class JobContinuationService {
             return false;
         }
 
-        if (current === profileId) {
+        const allowed = this.store.permitsScope(this.store.profileFor(profileId).scope, scope);
+
+        if (current === profileId && (!scope || allowed)) {
             return false;
         }
 
-        if (!current || !scope || this.store.profileFor(profileId).scope !== scope) {
-            throw new Error('This Job is not in the verified assistant connection scope. For existing registered assistants, check the original assistant notification status to recover its scope. Do not start another Job.');
+        if (!current || !allowed) {
+            throw new Error('This Job is not in the verified assistant connection scope or an explicitly owner-shared connection. For existing registered assistants, check the original assistant notification status to recover its scope. Do not start another Job.');
         }
 
         return true;
