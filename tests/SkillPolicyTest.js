@@ -75,4 +75,6 @@ test('an offline paired Rakazo Worker still requires native receiver preparation
     assert.match(connection, /直接在聊天中提供可點擊連結/);
     assert.match(connection, /不得呼叫 Computer Use/);
     assert.match(connection, /type、platform、botId 三個欄位/);
+    assert.match(connection, /已配對時另給實際 `connectionID`/);
+    assert.match(connection, /預設不共享，不代為勾選/);
 });
