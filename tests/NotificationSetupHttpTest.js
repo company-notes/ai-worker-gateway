@@ -420,13 +420,13 @@ test('an assistant reading only the first text block can pair the original Job a
 });
 
 class AssistantNotificationScenario extends NotificationScenario {
-    async assistant(identity, webhook, token = NotificationScenario.clientToken, origin, scope = 'a'.repeat(64)) {
+    async assistant(identity, webhook, token = NotificationScenario.clientToken, origin, scope = 'a'.repeat(64), sharedConnections) {
         const encoded = Buffer.from(JSON.stringify(identity)).toString('base64url');
         const response = await fetch(this.address + '/notifications/assistants/' + scope + '/' + encoded, {
             method: webhook === undefined ? 'GET' : 'PUT',
             headers: { authorization: 'Bearer ' + token, 'content-type': 'application/json',
                 ...(origin ? { origin } : {}) },
-            ...(webhook === undefined ? {} : { body: JSON.stringify({ webhook }) }),
+            ...(webhook === undefined ? {} : { body: JSON.stringify({ webhook, ...(sharedConnections === undefined ? {} : { sharedConnections }) }) }),
         });
 
         return { status: response.status, data: await response.json() };
@@ -517,10 +517,11 @@ test('two assistants sharing the same connection can recover their own notificat
 });
 
 class SharedContinuationScenario extends AssistantNotificationScenario {
-    async registerBot(name) {
-        const identity = { type: 'bot', platform: 'rakazo', botId: name };
+    async registerBot(name, scope = 'a'.repeat(64), sharedConnections, platform = 'rakazo') {
+        const identity = { type: 'bot', platform, botId: name };
         const webhook = { url: this.webhookURL, header: 'Authorization', secret: name + '-key' };
-        const registration = await this.assistant(identity, webhook);
+        const registration = await this.assistant(identity, webhook, NotificationScenario.clientToken,
+            undefined, scope, sharedConnections);
         assert.equal(registration.status, 200, 'The owner authorizes this assistant.');
         assert.equal(registration.data.enabled, true);
 
@@ -789,6 +790,64 @@ test('existing encrypted assistant routes recover their verified connection scop
             ['Bearer first-key', 'Bearer second-key']);
         assert.equal(scenario.callbacks.filter((item) => item.event.event === 'work.webhook_test').length, 2,
             'Scope recovery must not replace or re-test registered receivers.');
+    } finally {
+        await scenario.close();
+    }
+});
+
+test('an owner can explicitly allow two separate Worker connections to continue the original Jobs', async () => {
+    const scenario = new SharedContinuationScenario();
+    const rakazo = 'a'.repeat(64);
+    const grok = 'b'.repeat(64);
+    const separate = 'c'.repeat(64);
+
+    try {
+        await scenario.start();
+        const first = await scenario.registerBot('rakazo-owner', rakazo);
+        const second = await scenario.registerBot('grok-owner', grok, undefined, 'grokbot');
+        const outsider = await scenario.registerBot('isolated', separate);
+        const { job: { jobId } } = await scenario.startJob(first);
+        await scenario.finish(jobId);
+
+        const denied = await scenario.continueJob(second, jobId, 'not-shared');
+        assert.equal(denied.isError, true, 'Pairing alone must not authorize cross-connection continuation.');
+        assert.equal(scenario.dispatches.length, 1);
+
+        const approved = await scenario.registerBot('grok-owner', grok, [rakazo], 'grokbot');
+        assert.equal(approved, second, 'Owner approval must not replace the existing notification route.');
+        await scenario.restartGateway();
+        await scenario.verifyContinued(second, jobId, 'owner-approved');
+        await scenario.finish(jobId);
+
+        const isolated = await scenario.continueJob(outsider, jobId, 'still-isolated');
+        assert.equal(isolated.isError, true);
+        await scenario.verifyContinued(first, jobId, 'return-to-original');
+        await scenario.finish(jobId);
+
+        assert.equal(scenario.jobs.size, 1);
+        assert.equal(scenario.dispatches.length, 3);
+        assert.deepEqual(scenario.completionRecipients(), [
+            [jobId, 'Bearer rakazo-owner-key'], [jobId, 'Bearer grok-owner-key'],
+            [jobId, 'Bearer rakazo-owner-key'],
+        ]);
+
+        const { job: { jobId: grokJob } } = await scenario.startJob(second, 'grok-start');
+        await scenario.finish(grokJob);
+        await scenario.verifyContinued(first, grokJob, 'grok-to-rakazo');
+        await scenario.finish(grokJob);
+        await scenario.registerBot('grok-owner', grok, [], 'grokbot');
+
+        assert.equal((await scenario.continueJob(first, grokJob, 'sharing-revoked')).isError, true,
+            'Removing the sharing approval must also protect a Job whose latest recipient was the other connection.');
+        await scenario.verifyContinued(second, grokJob, 'owner-after-revocation');
+        await scenario.finish(grokJob);
+
+        assert.equal(scenario.jobs.size, 2);
+        assert.equal(scenario.dispatches.length, 6);
+        assert.deepEqual(scenario.completionRecipients().slice(-3), [
+            [grokJob, 'Bearer grok-owner-key'], [grokJob, 'Bearer rakazo-owner-key'],
+            [grokJob, 'Bearer grok-owner-key'],
+        ]);
     } finally {
         await scenario.close();
     }
