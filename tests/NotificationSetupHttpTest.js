@@ -522,6 +522,7 @@ class SharedContinuationScenario extends AssistantNotificationScenario {
         const webhook = { url: this.webhookURL, header: 'Authorization', secret: name + '-key' };
         const registration = await this.assistant(identity, webhook, NotificationScenario.clientToken,
             undefined, scope, sharedConnections);
+
         assert.equal(registration.status, 200, 'The owner authorizes this assistant.');
         assert.equal(registration.data.enabled, true);
 
