@@ -60,6 +60,7 @@ export class NotificationStore {
                 typeof scope === 'string' && /^[a-f0-9]{64}$/.test(scope)) && pair[0] < pair[1])) {
             throw new Error('Worker connection sharing storage is invalid.');
         }
+
         data.handoffs ??= {};
 
         if (!data.workTurns) {
@@ -237,6 +238,7 @@ export class NotificationStore {
         }
 
         state.sharedScopes = state.sharedScopes.filter((pair) => !pair.includes(scope));
+
         for (const peer of sharedScopes) {
             state.sharedScopes.push([scope, peer].sort());
         }
@@ -278,6 +280,7 @@ export class NotificationStore {
             profile.manual = webhook === null;
             profile.scope = state.profiles[id]?.scope;
             state.profiles[id] = profile;
+
             const scope = this._connectionScope(connectionId);
             this._assignAssistantScope(state, id, scope);
             this._replaceSharing(state, scope, sharedScopes);
