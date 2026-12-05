@@ -264,7 +264,7 @@ export class JobNotificationService {
         return this.store.recoverAssistantScope(connectionId, identity);
     }
 
-    async configureAssistant(connectionId, identity, settings) {
+    async configureAssistant(connectionId, identity, settings, sharedConnections) {
         if (!this.store.active) {
             throw new WebhookError('Gateway 尚未啟用通知儲存。');
         }
@@ -274,13 +274,14 @@ export class JobNotificationService {
 
         this.store.assistantRoute(connectionId, identity);
         const webhook = settings === null ? null : validateWebhook(settings);
+        const sharedScopes = this.store.sharingScopes(connectionId, sharedConnections);
 
         return this._serialize(async () => {
             if (webhook !== null) {
                 await this._verifyWebhook(webhook);
             }
 
-            return this.store.configureAssistant(connectionId, identity, webhook);
+            return this.store.configureAssistant(connectionId, identity, webhook, sharedScopes);
         });
     }
 
