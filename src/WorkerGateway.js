@@ -271,7 +271,7 @@ export class WorkerGateway {
                 message.result.instructions = [
                     message.result.instructions,
                     guide,
-                    'User-facing delivery rule: hide job IDs, branches, worktrees and commit details unless asked. Workers should commit verified meaningful milestones automatically. Notifications are NOT linked to the shared MCP bearer. Studio authorizes each assistant’s native webhook receiver locally before dispatch. Studio resolves the supplied assistant identity to the private route. Assistants in the same verified connection scope may continue an idle original Job with their own identity; Gateway stages earlier events and transfers only the newly confirmed turn notification route. Never replace a blocked continuation with work_start or a new Job. Direct Gateway connections and existing shared connections use verified private routing capabilities only, never an inferred identity from a common key. Follow the installed Session Router Skill and actual tool catalog. Verify notificationBound on each start and continuation before promising callbacks. To deliver results on the local Worker PC, prefer worker_delivery_open to open Explorer directly and return the actual folderPath (no URL). The fallback worker_delivery_link also supplies folderPath and only provides a localhost link as an optional click action. The job state may be running even if files exist; do not claim completion without verified output.',
+                    'User-facing delivery rule: hide job IDs, branches, worktrees and commit details unless asked. Workers should commit verified meaningful milestones automatically. Notifications are NOT linked to the shared MCP bearer. Studio authorizes each assistant’s native webhook receiver locally before dispatch. Studio resolves the supplied assistant identity to the private route. Assistants in the same verified connection scope, or another connection explicitly shared by the local owner, may continue an idle original Job with their own identity; Gateway stages earlier events and transfers only the newly confirmed turn notification route. Never replace a blocked continuation with work_start or a new Job. Direct Gateway connections and existing shared connections use verified private routing capabilities only, never an inferred identity from a common key. Follow the installed Session Router Skill and actual tool catalog. Verify notificationBound on each start and continuation before promising callbacks. To deliver results on the local Worker PC, prefer worker_delivery_open to open Explorer directly and return the actual folderPath (no URL). The fallback worker_delivery_link also supplies folderPath and only provides a localhost link as an optional click action. The job state may be running even if files exist; do not claim completion without verified output.',
                 ].filter(Boolean).join('\n\n');
                 return { status: 200, body: JSON.stringify(message), contentType: 'application/json' };
             }
@@ -447,12 +447,13 @@ export class WorkerGateway {
 
             const settings = await this._readJSON(request, 8192);
 
-            if (!settings || typeof settings !== 'object' || Object.keys(settings).length !== 1 ||
+            if (!settings || typeof settings !== 'object' || Array.isArray(settings) ||
+                Object.keys(settings).some((key) => !['webhook', 'sharedConnections'].includes(key)) ||
                 !Object.hasOwn(settings, 'webhook')) {
                 throw new WebhookError('請提供助理的通知接收端設定。');
             }
 
-            const result = await this.notifications.configureAssistant(connectionId, identity, settings.webhook);
+            const result = await this.notifications.configureAssistant(connectionId, identity, settings.webhook, settings.sharedConnections);
 
             this._sendJSON(response, 200, result);
         } catch (error) {
