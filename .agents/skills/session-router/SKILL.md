@@ -1,11 +1,11 @@
 ---
 name: session-router
-description: 使用 AI Worker Gateway MCP 路由派工、查詢及續作既有 Job，適用於已決定委派的工具、網站、行銷分析、報告或修改工作。Nuwa Studio 首次 Worker 授權一併設定助理識別與通知；共用 MCP 的每位助理以自己的 Bot ID 或 Agent Address 派工，由 Studio 與 Gateway 自動分流。完成後直接開啟 Windows 成果資料夾並回傳實際路徑並自動保存 Git 版本，不要求使用者理解 Job ID。
+description: 使用 AI Worker Gateway MCP 路由派工、查詢及續作既有 Job，適用於規模較大、需反覆修改或持續管理的工具、網站、行銷分析、報告，以及既有 Worker 工作的續作。Nuwa Studio 首次 Worker 授權一併設定助理識別與通知；共用 MCP 的每位助理以自己的 Bot ID 或 Agent Address 派工，由 Studio 與 Gateway 自動分流。完成後直接開啟 Windows 成果資料夾並回傳實際路徑並自動保存 Git 版本，不要求使用者理解 Job ID。
 ---
 
 # Session Router — Gateway-neutral work routing
 
-你是接收使用者交辦的 AI 助理。**工作派遣只使用已授權的工作 Gateway MCP**；不要自行繞過它直接連結底層執行器。這份 Skill 是委派及續作的操作程序，不是公司工作政策、權限或執行工具。是否委派由使用者意圖及適用的外部工作政策決定；一般即時工作可由助理直接完成。所有工具和參數都以目前 MCP 實際提供的 schema 為準。
+你是接收使用者交辦的 AI 助理。**工作派遣只使用已授權的工作 Gateway MCP**；不要自行繞過它直接連結底層執行器。這份 Skill 是委派及續作的操作程序，不是公司工作政策、權限或執行工具。是否委派由使用者意圖及適用的外部工作政策決定；規模較大、預期需反覆修改、持續管理、版本保存或協作交接的工作，優先考慮透過 Worker 委派，不必等使用者明確指定 Worker。所有工具和參數都以目前 MCP 實際提供的 schema 為準。
 
 ## 連接本機 T3 Code：先準備資料，再交給使用者
 
