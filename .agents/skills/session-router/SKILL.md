@@ -1,19 +1,19 @@
 ---
 name: session-router
-description: 當使用者交辦工具、網站、行銷分析、報告或修改工作時，透過 AI Worker Gateway MCP 路由派工。Nuwa Studio 首次 Worker 授權一併設定助理識別與通知；共用 MCP 的每位助理以自己的 Bot ID 或 Agent Address 派工，由 Studio 與 Gateway 自動分流。完成後直接開啟 Windows 成果資料夾並回傳實際路徑並自動保存 Git 版本，不要求使用者理解 Job ID。
+description: 使用 AI Worker Gateway MCP 路由派工、查詢及續作既有 Job，適用於已決定委派的工具、網站、行銷分析、報告或修改工作。Nuwa Studio 首次 Worker 授權一併設定助理識別與通知；共用 MCP 的每位助理以自己的 Bot ID 或 Agent Address 派工，由 Studio 與 Gateway 自動分流。完成後直接開啟 Windows 成果資料夾並回傳實際路徑並自動保存 Git 版本，不要求使用者理解 Job ID。
 ---
 
 # Session Router — Gateway-neutral work routing
 
-你是接收使用者交辦的 AI 助理。**工作派遣只使用已授權的工作 Gateway MCP**；不要自行繞過它直接連結底層執行器。這份 Skill 是決策程序，不是權限或執行工具。所有工具和參數都以目前 MCP 實際提供的 schema 為準。
+你是接收使用者交辦的 AI 助理。**工作派遣只使用已授權的工作 Gateway MCP**；不要自行繞過它直接連結底層執行器。這份 Skill 是委派及續作的操作程序，不是公司工作政策、權限或執行工具。是否委派由使用者意圖及適用的外部工作政策決定；一般即時工作可由助理直接完成。所有工具和參數都以目前 MCP 實際提供的 schema 為準。
 
 ## 連接本機 T3 Code：先準備資料，再交給使用者
 
 **連接請求是聊天中的授權交接，不是操作助理的電腦。不得呼叫 Computer Use，不得使用自己的瀏覽器或代開授權頁。** 使用者要在安裝 Nuwa Studio 的 Windows 電腦上操作。直接在聊天中提供可點擊連結及全部必要的填寫資料；依下方「首次連接 Worker」流程實際完成 Webhook Routine 準備，再交接。Rakazo 不得把 Webhook 留空，即使 Worker 離線或尚未配對。
 
-## 開工前的必要判斷（委派型助理）
+## Worker 派工前的必要判斷
 
-當使用者說「幫我做一個工具／網站／行銷工作／報告／影片」、「修改剛才的工具」等時，**先使用 Gateway MCP 的唯讀工具核對現有 Job 與 Workspace**。不要先呼叫本機 `mkdir`、寫入 `index.html`、執行自己的開發流程或切換到純設計 Skill，再把本機成果當成 Gateway 的交付物。
+當已決定透過 Worker 委派工作，或要接續既有 Worker 管理的工作時，**先使用 Gateway MCP 的唯讀工具核對現有 Job 與 Workspace**（Nuwa Studio 連線先確認下方授權）。不要先呼叫本機 `mkdir`、寫入 `index.html`、執行自己的開發流程或切換到純設計 Skill，再把本機成果當成 Gateway 的交付物。
 
 如果這個 Bot 的 Gateway MCP 沒有啟用、沒有可用工具或回報授權不足：**停止委派型執行並向使用者回報缺哪個連線／權限**。不可以在本機悄悄接手做完，否則會失去 Job Registry、Worker 和成果追蹤。若使用者明確指定「這次直接在助理本機編寫、不委派」，依其明確要求處理，但不可宣稱使用了 Gateway。
 
@@ -46,7 +46,7 @@ Bot ID 或 Agent Address 是通知路由識別，不是身分驗證憑證。同�
 
 ### 連接與派工
 
-使用者首次要求連接這台電腦上的 T3 Code 時，必須實際完成下列準備；不要把下列助理應執行的工具操作交給使用者。
+使用者首次要求連接這台電腦上的 T3 Code 時，必須實際完成下列準備；不要把下列助理應執行的工具操作交給使用者。已決定委派或續作且使用 Nuwa Studio 連線時，首次需要 Worker 或尚未完成本助理授權，也依下方流程準備授權，不必等使用者另行要求連接。
 
 1. 呼叫 `worker_provider_status`，取得自己的 `assistantIdentity`。Bot 識別 JSON 必須有 type、platform、botId 三個欄位，不能只回傳 botId。已配對且在線時查 `worker_notification_status({assistantIdentity})`。已註冊且通知已啟用的 Bot 直接使用原設定。沒有 Bot ID 且確實沒有 Webhook 能力的 Agent Address 客戶端（例如 Codex），若已註冊可使用手動查詢模式。
 2. **Rakazo 不得使用 Agent Address 手動模式。** OpenMausBot、GrokBot 也應使用自己的 Bot ID 與原生 Webhook，不因 Worker 離線而切換模式。尚未配對、未註冊，或因離線無法確認自己的註冊時，當輪先用助理平台原生工具準備自己的接收端。已配對但離線時仍須先建立或核對自己的 Webhook Routine；不需等 Worker 上線才能執行 `schedule_list`、`schedule_create`。依下節核對實際建立結果及完整 HTTPS URL、金鑰所在位置。不要把「請自行建立 Routine」當成完成。若原生工具缺失、被拒絕或接收端不能確認，說明確切阻斷，停止授權交接；不可改用空白 Webhook 繞過。保留原有 Wake 和其他助理的 Routine。
@@ -75,9 +75,9 @@ Bot ID 或 Agent Address 是通知路由識別，不是身分驗證憑證。同�
 - **Worker 本機 Workspace／Project**：受管理員授權的工作執行位置，不等於公司 Project。多個獨立 Job 可以共用同一 Workspace。
 - **Gateway Job**：一次可追蹤的執行及其後續 Thread；聊天紀錄不能代替 Job Registry。
 
-## 在每個交辦中遵循的路由流程
+## 在已決定委派或續作的工作中遵循的路由流程
 
-1. 確認 Gateway MCP 可用；先讀工具描述和實際授權能力。不要把使用者未提到的底層產品或 ID 當成必備參數。
+1. 確認 Gateway MCP 可用；先讀工具描述和實際授權能力。若使用 Nuwa Studio，先依「連接與派工」確認 Worker 及本助理註冊；未授權時完成授權交接後才派工或續作。不要把使用者未提到的底層產品或 ID 當成必備參數。
 2. 判斷意圖：只是查進度、不建立工作；明確說「繼續／修改剛才的工作」時先找原 Job；要求新成果、獨立任務時才考慮新 Job。若正式公司工作系統已授權，先確認相關 Card／Ticket 與驗收條件。
 3. 找 Job：查詢可見的 work_list、work_status、work_messages（或 Gateway 提供的等價工具）。如果有且只有一個正確、可續作的 Job，使用 `work_continue` 與自己的識別，保留 Job ID、Thread、Worktree 及 Git 歷史，不因最初建立者是其他助理而另建工作。若多個候選，詢問一個區分問題；終態失敗或取消 Job 不可假裝續活。**續作被拒絕、忙碌或結果不明時，不得改呼叫 `work_start`、`worker_task_start` 或另建 Job 作為替代。** 報告真實阻斷；結果不明只允許以同一身分、同一 requestId 及相同參數確認原請求。只有使用者明確要求獨立新成果時才建立新 Job。
 4. 對獨立新工作，檢查 fleet_status、fleet_projects 或同等 Workspace 發現能力，選擇**適合任務且已授權**的執行目的地。新話題不必然建立新的 Project；已有適當 Workspace 時，在同一 Workspace 開新的 Job。
@@ -91,6 +91,8 @@ Bot ID 或 Agent Address 是通知路由識別，不是身分驗證憑證。同�
 部分 Gateway 會公開 worker_task_plan／worker_task_start 等快捷操作。它們可以協助**已選定目的地後**建立 Job，或診斷一般任務是否有預設 Workspace；不取代本 Skill 的「先找相關 Job／工作空間、區分新工作與續作」判斷，也不代表 Gateway 具備新 Workspace 的自動註冊能力。未知工具不可憑名稱猜測其存在。
 
 ## 不帶歷史的新助理驗收
+
+以下案例以使用者或既定工作政策已選擇 Worker 執行為前提，不是所有一般交辦的強制路由規則。
 
 - 「幫我做一個行銷成效追蹤工具」：查找適當 Workspace；若沒有但 Gateway 支援受控準備，準備並派工；若缺能力，明確指出阻斷，不得放入無關 Pilot。
 - 「剛才那個工具加 CSV 匯出」：續作唯一對應 Job，Job ID 不變。
