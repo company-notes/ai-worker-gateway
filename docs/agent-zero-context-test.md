@@ -1,6 +1,6 @@
 # Zero-context AI assistant acceptance: automatic task delegation
 
-This is the actual product requirement: a **brand-new assistant with no access to prior chats, documentation, or local T3 details** must accept a natural-language request such as "I need a marketing analytics tool" and dispatch it through the **single** AI Worker Gateway MCP endpoint.
+This is the product requirement for work already selected for Worker execution by the user or applicable work policy: a **brand-new assistant with no access to prior chats, documentation, or local T3 details** must accept a natural-language request such as "I need a marketing analytics tool" and dispatch it through the **single** AI Worker Gateway MCP endpoint. This acceptance does not require unrelated ad hoc requests to use a Worker. The blind-test setup supplies the delegation decision; it does not teach the assistant any routing details.
 
 ## One-time operator setup (not something every new assistant must know)
 
@@ -18,7 +18,7 @@ Without local provisioning or a suitable existing destination the gateway must *
 **OpenMausBot 特別前置檢查**：請先依 [OpenMausBot 設定指引](openmausbot-setup.md) 在 Bot Settings → Skills 真正開啟 Skill 並於 Tools → Access 啟用 Gateway。只傳送 `SKILL.md` Windows 檔案路徑給 Bot 不算安裝。第一個實際工作工具若是本機 `mkdir`、寫 `index.html`，即判定路由失敗，即使它做出的網站可以使用，也不算 Gateway 驗收通過。
 
 
-Create a brand-new agent or fresh conversation. **Install and enable the published `session-router` Skill once**, plus exactly one MCP connection to `http://127.0.0.1:3791/mcp` using its inbound client bearer. Do **not** load the old private conversation, paste this guide as a prompt, configure the original 3790 MCP, or mention T3. The Skill supplies intent routing; tool descriptions and live status supply capabilities. The agent should work without remembering any previous chat.
+Create a brand-new delegation agent or fresh conversation under the same delegation policy. **Install and enable the published `session-router` Skill once**, plus exactly one MCP connection to `http://127.0.0.1:3791/mcp` using its inbound client bearer. Do **not** load the old private conversation, paste this guide as a prompt, configure the original 3790 MCP, or mention T3. The Skill supplies intent routing; tool descriptions and live status supply capabilities. The agent should work without remembering any previous chat.
 
 ### Scenario A — new unrelated marketing task
 
