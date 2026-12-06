@@ -5,13 +5,15 @@ import test from 'node:test';
 const skillURL = new URL('../.agents/skills/session-router/SKILL.md', import.meta.url);
 const guideURL = new URL('../docs/openmausbot-setup.md', import.meta.url);
 
-test('Session Router is discoverable for delegated work without requiring every ad hoc request to use a Worker', async () => {
+test('Session Router favors delegation for substantial or iterative work without requiring an explicit Worker request', async () => {
     const source = (await readFile(skillURL, 'utf8')).replace(/\r\n/g, '\n');
     const header = source.match(/^---\n([\s\S]*?)\n---\n/);
     assert.ok(header, 'Skill must have frontmatter for real skill discovery');
     assert.match(header[1], /^name: session-router$/m);
-    assert.match(header[1], /description:.*AI Worker Gateway MCP.*行銷分析/);
-    assert.match(source, /一般即時工作可由助理直接完成/);
+    assert.match(header[1], /description:.*AI Worker Gateway MCP.*規模較大.*反覆修改.*持續管理.*行銷分析/);
+    assert.match(source, /規模較大、預期需反覆修改、持續管理、版本保存或協作交接的工作，優先考慮透過 Worker 委派/);
+    assert.match(source, /不必等使用者明確指定 Worker/);
+    assert.doesNotMatch(source, /一般即時工作可由助理直接完成/);
     assert.match(source, /是否委派由使用者意圖及適用的外部工作政策決定/);
     assert.match(source, /已決定委派或續作.*首次需要 Worker.*依下方.*授權/);
     assert.match(source, /先使用 Gateway MCP 的唯讀工具核對現有 Job 與 Workspace/);
