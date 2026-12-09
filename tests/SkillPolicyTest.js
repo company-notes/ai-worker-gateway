@@ -5,14 +5,22 @@ import test from 'node:test';
 const skillURL = new URL('../.agents/skills/session-router/SKILL.md', import.meta.url);
 const guideURL = new URL('../docs/openmausbot-setup.md', import.meta.url);
 
-test('Session Router favors delegation for substantial or iterative work without requiring an explicit Worker request', async () => {
+test('Session Router favors delegation for substantial or iterative work and recognizes personal workbench language', async () => {
     const source = (await readFile(skillURL, 'utf8')).replace(/\r\n/g, '\n');
     const header = source.match(/^---\n([\s\S]*?)\n---\n/);
     assert.ok(header, 'Skill must have frontmatter for real skill discovery');
     assert.match(header[1], /^name: session-router$/m);
-    assert.match(header[1], /description:.*AI Worker Gateway MCP.*規模較大.*反覆修改.*持續管理.*行銷分析/);
+    assert.match(header[1], /description:.*個人工作台.*AI Worker Gateway MCP.*規模較大.*反覆修改.*持續管理.*行銷分析/);
     assert.match(source, /規模較大、預期需反覆修改、持續管理、版本保存或協作交接的工作，優先考慮透過 Worker 委派/);
     assert.match(source, /不必等使用者明確指定 Worker/);
+    assert.match(source, /個人工作台（Personal Workbench）/);
+    assert.match(source, /「連接我的工作台」/);
+    assert.match(source, /「把這項工作交給我的工作台處理」/);
+    assert.match(source, /「查看我的工作台目前有哪些工作」/);
+    assert.match(source, /「繼續工作台上之前的工作」/);
+    assert.match(source, /\[連接個人工作台\]\(authorizationURL\)/);
+    assert.match(source, /已安排工作台處理/);
+    assert.match(source, /沿用既有 Routine，不因用語更新重新建立或重新配對/);
     assert.doesNotMatch(source, /一般即時工作可由助理直接完成/);
     assert.match(source, /是否委派由使用者意圖及適用的外部工作政策決定/);
     assert.match(source, /已決定委派或續作.*首次需要 Worker.*依下方.*授權/);
