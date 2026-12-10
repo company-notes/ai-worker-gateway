@@ -46,6 +46,7 @@ test('a screenshot reaches the original authorized Job using native Fleet bytes 
 
         const upload = { uploadTicket: prepared.uploadTicket, data: image.toString('base64'), notificationRouteId };
         await scenario.tool('worker_attachment_upload', { ...upload, notificationRouteId: otherRoute }, true);
+        await scenario.tool('worker_attachment_upload', { ...upload, data: image.subarray(0, 8).toString('base64') }, true);
         assert.equal(scenario.attachments.received.length, 0);
 
         await scenario.tool('worker_attachment_upload', upload);
@@ -56,6 +57,7 @@ test('a screenshot reaches the original authorized Job using native Fleet bytes 
 
         await scenario.restartGateway();
         await scenario.tool('work_continue', { ...args, notificationRouteId: otherRoute }, true);
+        await scenario.tool('work_continue', { ...args, attachments: [{ attachmentId: prepared.attachmentId.split('.')[0] }] }, true);
         const result = await scenario.tool('work_continue', args);
         assert.equal(result.job.jobId, jobId);
         assert.equal(result.notificationBound, true);
@@ -69,6 +71,16 @@ test('a screenshot reaches the original authorized Job using native Fleet bytes 
         assert.equal(replay.replayed, true);
         assert.equal(scenario.attachments.received.length, 1, 'An identical retry must not send the file twice.');
         assert.equal(scenario.jobs.size, 1);
+
+        const next = await scenario.tool('worker_attachment_prepare', {
+            name: 'initial-layout.png', mimeType: 'image/png', sizeBytes: image.length, notificationRouteId,
+        });
+        await scenario.tool('worker_attachment_upload', { ...upload, uploadTicket: next.uploadTicket });
+        const independent = await scenario.tool('work_start', { task: 'Build another UI', requestId: 'another-chat',
+            notificationRouteId, attachments: [{ attachmentId: next.attachmentId }] });
+        assert.notEqual(independent.job.jobId, jobId);
+        assert.equal(scenario.attachments.received.length, 2);
+        assert.equal(scenario.attachments.received[1].data, image.toString('base64'));
     } finally {
         await scenario.close();
     }
