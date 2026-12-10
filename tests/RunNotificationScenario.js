@@ -20,7 +20,7 @@ try {
             await scenario.finish(command.jobId);
         }
 
-        console.log(JSON.stringify({ callbacks: scenario.callbacks, dispatches: scenario.dispatches }));
+        console.log(JSON.stringify({ callbacks: scenario.callbacks, dispatches: scenario.dispatches, attachments: scenario.attachments.received }));
     }
 } finally {
     await scenario.close();
