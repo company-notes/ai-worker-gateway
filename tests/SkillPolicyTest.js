@@ -13,7 +13,9 @@ test('Session Router favors delegation for substantial or iterative work and rec
     assert.match(header[1], /description:.*個人工作台.*AI Worker Gateway MCP.*規模較大.*反覆修改.*持續管理.*行銷分析/);
     assert.match(source, /規模較大、預期需反覆修改、持續管理、版本保存或協作交接的工作，優先考慮透過 Worker 委派/);
     assert.match(source, /不必等使用者明確指定 Worker/);
-    assert.match(source, /個人工作台（Personal Workbench）/);
+    assert.match(source, /個人工作台（Worker Workbench）/);
+    assert.match(source, /`worker_\*`、`work_\*`、`fleet_\*`/);
+    assert.match(source, /`worker_provider_status`.*`workbench_\*`/);
     assert.match(source, /「連接我的工作台」/);
     assert.match(source, /「把這項工作交給我的工作台處理」/);
     assert.match(source, /「查看我的工作台目前有哪些工作」/);
