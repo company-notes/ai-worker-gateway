@@ -5,7 +5,7 @@
 ## 標準流程
 
 1. clone ai-worker-gateway，執行 Install-WorkerGateway.ps1。
-2. 安裝器檢查 T3（3773）與已存在的 Fleet Gateway（3790），透過本機已安裝的 Fleet CLI **自動建立僅限本機 Host 的內部 Operate Grant**，同時生成唯一需交給 OpenMausBot 的 **3791 Client Token**。兩層內部安全憑證使用 Windows DPAPI 保存；使用者不須看到或複製內部金鑰。
+2. 安裝器檢查 T3（3773）與已存在的 Fleet Gateway（3790），透過本機已安裝的 Fleet CLI **自動建立僅限本機 Host 的內部 Operate Grant**，同時生成供本機 MCP 或 Studio 使用的 **3791 Client Token**。兩層內部安全憑證使用 Windows DPAPI 保存；使用者不須看到或複製內部金鑰。
 3. 安裝器在 Windows Task Scheduler 註冊低權限「使用者登入後自動啟動」3791，並匯出 Session Router Skill。
 4. 在助理 Skills UI 匯入、啟用 Session Router。雲端助理透過 [Nuwa Studio Worker Provider](https://github.com/company-notes/nuwa-agent-relay-mcp/blob/main/docs/WorkerProvider.md) 接入工作台，首次授權一併完成助理識別及通知；同機助理可使用 http://127.0.0.1:3791/mcp 與 3791 專用 Bearer Token。
 5. 全新助理不用舊聊天紀錄，以一般自然語言交辦；Skill 負責判斷 Job 續作／新工作、檢查相關 Workspace、呼叫 Gateway。
@@ -36,7 +36,7 @@
 
 這會在目前 Windows 帳號的 `%LOCALAPPDATA%\AIWorkerGateway\workspaces` 下啟用專屬 Git 工作區根目錄、預設使用官方 `t3 project add` 註冊，然後再用 Fleet 的 `fleet_projects` 確認可派工；**不修改原版 Fleet Gateway 的原始碼或資料庫**。如已自行準備其他專用根目錄，可另加 `-WorkspaceRoot "已存在目錄"`。`-ProvisionModelInstance` 和 `-ProvisionModel` 是**可選**的管理員模型鎖定政策，兩者必須引用實際 `fleet_models` 所列的值。如果沒鎖定模型，Session Router 可以先查詢 `fleet_models`，把選定且驗證過的 `modelSelection` 隨 `worker_workspace_ensure` 傳入；這不需要每次修改安裝設定。若連一個合法模型都找不到，Gateway 必須拒絕執行。
 
-**不再需要手動替 `omb-pilot-test` 升權。** 本機安裝器會建立自己的 Host 限定 Operate Grant，不更改原有 Pilot 測試 Client，也不改變其他 Bot 的授權。管理員應了解：持有 **3791 Client Token** 的本機助理，現在可執行此 Host 許可的工作；若不想讓某位 Bot 使用，請在那位 Bot 的 OpenMausBot MCP Access 關閉 `local-3791`。
+本機安裝器建立自己的 Host 限定 Operate Grant，保留其他既有 Client 及 Bot 授權。管理員應了解：持有 **3791 Client Token** 的本機助理，現在可執行此 Host 許可的工作；若不想讓某位 Bot 使用，請在那位 Bot 的 OpenMausBot MCP Access 關閉 `local-3791`。
 
 若 3791 是由本安裝器的排程啟動，重跑安裝器會在完成安全檢查後**自行停止並重啟排程及先前遺留的 Node 子程序**。自動停止必須先核對 3791 的監聽 PID、Node 執行檔、原有安裝目錄的 `src/main.js`、Windows 使用者 SID 與程序啟動時間，才可終止；只要對不上就拒絕操作。**不會停止原版 3790／3773 或未知程序**，也不需要使用者手動尋找或強制結束 PID。Gateway 的既有 `gateway.log` 會保留並追加；啟動器與 PowerShell 的診斷輸出另存 `launcher.log`（各 Gateway 自己的 LocalAppData 目錄）。背景啟動器使用 Windows 內建 .NET Framework C# 編譯器，無需另裝套件或管理員權限。
 
@@ -55,7 +55,7 @@ git pull --ff-only
 powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\windows\Install-WorkerGateway.ps1 -UseT3DefaultModel
 ```
 
-`-UseT3DefaultModel` 會清掉既有的 Provisioning 模型 pin，避免舊的 Sonnet 覆蓋新匯入的 Terra。如果 T3 目前沒有可讀取／可用的預設，匯入會在更動 3791 設定前拒絕。要確認複製後的值，只讀取 `%LOCALAPPDATA%\AIWorkerGateway\settings.json` 的 `default_model_selection`、`provision_model_selection` 欄位，**不要把完整設定檔貼到聊天**。
+`-UseT3DefaultModel` 會清掉既有的 Provisioning 模型 pin，使新匯入的 T3 預設生效。如果 T3 目前沒有可讀取／可用的預設，匯入會在更動 3791 設定前拒絕。要確認複製後的值，只讀取 `%LOCALAPPDATA%\AIWorkerGateway\settings.json` 的 `default_model_selection`、`provision_model_selection` 欄位，**不要把完整設定檔貼到聊天**。
 
 ## 指定 Fleet／Worker 的預設模型
 
@@ -79,11 +79,11 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\windows\Install-Wo
 
 ## OpenMausBot 的 Skill 啟用不可省略
 
-**注意：曾經發生過「助理只看到 Skill 檔案路徑，便轉去自己執行 mkdir 和寫 HTML」的真實失敗案例。** 單純發送 `SKILL.md` 路徑或讓 Bot 讀過文字，不等於 Skills 已啟用。OpenMausBot 必須在個別 Bot 的 Skills 明確匯入全文／打開開關，並在 Bot Tools → Access → MCP servers 啟用 `local-3791`。專職派工 Bot 也建議在固定角色 Instructions 設為「先 Gateway 後執行、不可本機代做」；Skill 本身不是強制政策。
+單純發送 `SKILL.md` 路徑或讓 Bot 讀過文字，不等於 Skills 已啟用。OpenMausBot 必須在個別 Bot 的 Skills 明確匯入全文／打開開關，並在 Bot Tools → Access → MCP servers 啟用 `local-3791`。專職派工 Bot 的角色設定見下方 OpenMausBot 指引；Skill 提供操作程序，工作政策依角色及使用者要求。
 
 詳見 [OpenMausBot 安裝與不帶歷史的第一工具驗收](openmausbot-setup.md)。
 
-## 匯入 Skill（只需一次）
+## 匯入或更新 Skill
 
 匯入檔位置：
 
@@ -95,7 +95,7 @@ Skill 是路由決策程序，不是授權或執行器。
 
 ## 同機助理的 MCP 設定
 
-**OpenMausBot 唯一需要填的金鑰**就是 3791 Client Token。首次更新新版安裝器會主動輪替舊版 3791 Token（既有 Token 曾可能被貼到聊天），因此請在本機複製新 Token 到 MCP 設定的秘密欄位：
+同機 OpenMausBot 只需在 MCP 設定中填入 3791 Client Token。首次更新新版安裝器會主動輪替舊版 3791 Token（既有 Token 曾可能被貼到聊天），因此請在本機複製新 Token 到 MCP 設定的秘密欄位：
 
     powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\windows\Show-WorkerGatewayClientToken.ps1 -Clipboard
 
@@ -117,6 +117,6 @@ Skill 是路由決策程序，不是授權或執行器。
 
 標準安裝以前置 T3、Node.js、Git 及既有 Fleet 服務為準，安裝器管理 3791 與登入後背景啟動。完整乾淨機安裝及回退由 [#4](https://github.com/company-notes/ai-worker-gateway/issues/4) 追蹤，實機工作及重啟驗收由 [#1](https://github.com/company-notes/ai-worker-gateway/issues/1) 與 [#2](https://github.com/company-notes/ai-worker-gateway/issues/2) 維護，非 Git 工作區由 [#25](https://github.com/company-notes/ai-worker-gateway/issues/25) 追蹤。自然語言驗收見 [驗收指引](agent-zero-context-test.md)。
 
-## Nuwa Studio assistant notifications
+## Nuwa Studio 授權邊界
 
-The combined local owner authorization page registers each assistant's own Bot ID (platform-qualified) or canonical Agent Address and webhook before dispatch. Studio uses its authorized Worker connection as the registry scope and resolves the required assistantIdentity to a private route. Gateway validates the route, encrypts settings, binds Jobs and checks continuation ownership. Agent Address clients without webhook support can explicitly register for manual status checks. Shared OAuth connections do not authenticate individual Bots; only trusted assistants may share a connection. No remote MCP tool can overwrite a local webhook. Existing direct Gateway clients retain their explicit private routing capability. See Session Router for the current flow.
+[Worker Provider](https://github.com/company-notes/nuwa-agent-relay-mcp/blob/main/docs/WorkerProvider.md) 維護 Studio 裝置、助理註冊及跨連線續作的授權契約；[Gateway architecture](architecture.md) 維護工作及通知路由。依 [Session Router](../.agents/skills/session-router/SKILL.md) 執行實際操作。
