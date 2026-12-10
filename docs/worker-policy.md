@@ -16,7 +16,7 @@ The upstream Fleet Gateway owns host enrollment, job IDs, database, runtime mode
 
 `worker_workspace_plan` and `worker_workspace_prepare` accept only a direct, lowercase slug under the administrator-supplied existing `AWG_WORKSPACE_ROOT`. They reject traversal and symlink destinations. Neither command changes upstream configuration, registers a T3 project, selects a model, grants permissions, creates a job or makes a prepared folder dispatch-ready.
 
-Start work only after the operator has independently confirmed a valid project target, model, workspace mode and client access in the original Gateway. For quick temporary work, evaluate the upstream scratch/default project feature, subject to its own authorization rules.
+Use an existing authorized project or the controlled `worker_workspace_ensure` registration path defined in [architecture](architecture.md); dispatch only when the actual target and authorization are verified. Model selection follows the [Session Router Skill](../.agents/skills/session-router/SKILL.md). For quick temporary work, evaluate the upstream scratch/default project feature, subject to its own authorization rules.
 
 ## Acceptance gate
 
