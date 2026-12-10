@@ -75,6 +75,7 @@ export class WorkerGateway {
                 throw new Error('Request exceeds maximum payload size');
             }
         });
+
         if (Array.isArray(payload) || payload === null || typeof payload !== 'object' || payload.jsonrpc !== '2.0') {
             throw new Error('Expected one JSON-RPC 2.0 request');
         }
@@ -91,6 +92,7 @@ export class WorkerGateway {
         const notificationRouteId = args.notificationRouteId;
         this.notifications.resolveRoute(notificationRouteId);
         const { notificationRouteId: _omitted, ...cleaned } = args;
+
         return { notificationRouteId, cleaned: this.attachments.resolveReferences(cleaned, notificationRouteId) };
     }
 
