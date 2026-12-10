@@ -20,6 +20,11 @@ test('Session Router favors delegation for substantial or iterative work and rec
     assert.match(source, /「把這項工作交給我的工作台處理」/);
     assert.match(source, /「查看我的工作台目前有哪些工作」/);
     assert.match(source, /「繼續工作台上之前的工作」/);
+    assert.match(source, /`worker_attachment_prepare`/);
+    assert.match(source, /HTTP 201/);
+    assert.match(source, /`attachments: \[\{ attachmentId \}\]`/);
+    assert.match(source, /原生附件路徑不需要 FFL/);
+    assert.match(source, /跨助理附件續作目前仍受通知歸屬限制/);
     assert.match(source, /\[連接個人工作台\]\(authorizationURL\)/);
     assert.match(source, /已安排工作台處理/);
     assert.match(source, /沿用既有 Routine，不因用語更新重新建立或重新配對/);
