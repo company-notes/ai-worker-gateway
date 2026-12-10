@@ -16,7 +16,8 @@ export class WorkAttachmentService {
         this.upstream = upstream;
         this.notifications = notifications;
         this.uploadEndpoint = new URL('/attachments', config.upstreamURL);
-        this.key = createHash('sha256').update('work-attachment-v1\0' + config.notificationStorageKey).digest();
+        this.signingKey = createHash('sha256').update('work-attachment-sign-v1\0' + config.notificationStorageKey).digest();
+        this.ticketKey = createHash('sha256').update('work-attachment-ticket-v1\0' + config.notificationStorageKey).digest();
     }
 
     static getTools() {
@@ -51,12 +52,12 @@ export class WorkAttachmentService {
     }
 
     _signature(id, routeId) {
-        return createHmac('sha256', this.key).update(JSON.stringify(['attachment', id, routeId])).digest('hex');
+        return createHmac('sha256', this.signingKey).update(JSON.stringify(['attachment', id, routeId])).digest('hex');
     }
 
     _seal(value) {
         const nonce = randomBytes(12);
-        const cipher = createCipheriv('aes-256-gcm', this.key, nonce);
+        const cipher = createCipheriv('aes-256-gcm', this.ticketKey, nonce);
         const bytes = Buffer.concat([cipher.update(JSON.stringify(value), 'utf8'), cipher.final()]);
 
         return Buffer.concat([nonce, cipher.getAuthTag(), bytes]).toString('base64url');
@@ -73,7 +74,7 @@ export class WorkAttachmentService {
         }
 
         try {
-            const decipher = createDecipheriv('aes-256-gcm', this.key, bytes.subarray(0, 12));
+            const decipher = createDecipheriv('aes-256-gcm', this.ticketKey, bytes.subarray(0, 12));
             decipher.setAuthTag(bytes.subarray(12, 28));
 
             return JSON.parse(Buffer.concat([decipher.update(bytes.subarray(28)), decipher.final()]).toString('utf8'));
@@ -155,7 +156,12 @@ export class WorkAttachmentService {
             throw new Error('Native attachment upload was refused (HTTP ' + response.status + '). Prepare a new upload.');
         }
 
-        const result = await response.json();
+        let result;
+        try {
+            result = await response.json();
+        } catch (error) {
+            throw new Error('Native attachment upload returned an invalid receipt.', { cause: error });
+        }
         if (result.attachmentId !== ticket.id || result.sizeBytes !== bytes.length ||
             result.mimeType !== ticket.mimeType || result.status !== 'uploaded') {
             throw new Error('Native attachment upload could not be confirmed. Prepare a new upload.');
