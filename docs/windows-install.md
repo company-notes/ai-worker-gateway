@@ -1,13 +1,13 @@
-# Windows 安裝：Session Router Skill + 單一 Worker Gateway MCP
+# Windows 個人工作台：安裝與接入
 
 適用：Windows PowerShell 5.1+；T3 Code、Node.js、Git，以及原版 T3 Fleet Gateway **已在這台 Windows 電腦安裝並運行**。目前此版本的安裝器會自動配置 3791 與其內部 Fleet Operate 授權，**尚不負責在完全乾淨的電腦安裝原版 3790**；此限制不能說成完整一鍵全新部署。
 
-## 目標流程
+## 標準流程
 
 1. clone ai-worker-gateway，執行 Install-WorkerGateway.ps1。
 2. 安裝器檢查 T3（3773）與已存在的 Fleet Gateway（3790），透過本機已安裝的 Fleet CLI **自動建立僅限本機 Host 的內部 Operate Grant**，同時生成唯一需交給 OpenMausBot 的 **3791 Client Token**。兩層內部安全憑證使用 Windows DPAPI 保存；使用者不須看到或複製內部金鑰。
 3. 安裝器在 Windows Task Scheduler 註冊低權限「使用者登入後自動啟動」3791，並匯出 Session Router Skill。
-4. 在新助理 Skills UI 匯入、啟用 Skill；在 MCP 列表只設定 http://127.0.0.1:3791/mcp 與 3791 專用 Bearer Token。
+4. 在助理 Skills UI 匯入、啟用 Session Router。雲端助理透過 [Nuwa Studio Worker Provider](https://github.com/company-notes/nuwa-agent-relay-mcp/blob/main/docs/WorkerProvider.md) 接入工作台，首次授權一併完成助理識別及通知；同機助理可使用 http://127.0.0.1:3791/mcp 與 3791 專用 Bearer Token。
 5. 全新助理不用舊聊天紀錄，以一般自然語言交辦；Skill 負責判斷 Job 續作／新工作、檢查相關 Workspace、呼叫 Gateway。
 
 這不是「Windows 尚未登入時」就執行的系統服務。T3 是使用者 Background Service，所以本地試行採用同使用者的登入觸發。3791 採用 Windows GUI-subsystem launcher 與 `CreateNoWindow`，不建立 Console；原本由舊版安裝器建立的 3790 Startup 捷徑也會在核對捷徑與啟動腳本後遷移至同一種低權限排程。保留目前運行的 3790，新的啟動方式在下次 Windows 登入生效。其他安裝方式或自行修改的 Fleet 啟動器不會被改寫。
@@ -67,15 +67,15 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\windows\Install-Wo
 
 另外 3791 安裝器的 `-ProvisionModelInstance`／`-ProvisionModel` 是**受管 Workspace Provisioning 的鎖定模型**，保存在 `%LOCALAPPDATA%\\AIWorkerGateway\\settings.json` 的 `provision_model_selection`；它**不是所有派工的全域預設值**。若此欄不為 null，`worker_workspace_ensure` 會將鎖定模型回傳供 `work_start` 明確派工，故可以形成 `source=explicit`，優先於 Fleet Host 預設。更新安裝器參數可調整其值。Session Router Skill 現已修正為：無使用者指定／管理員固定模型時，應優先省略 `modelSelection`，尊重已設定的 Fleet／T3 預設，而不是自行挑 Sonnet 或 High。
 
-## 工作完成後：助理自選 Webhook、版本紀錄、直接開 Explorer
+## 工作完成後：通知、版本紀錄及成果資料夾
 
-**Gateway 不再發 Windows 桌面通知。** 第一次派工時，Session Router 會先查詢這位助理的通知偏好，尚未設定才詢問「完成工作時要不要主動通知？」。使用者說不要則儲存拒絕偏好，不會自動推播；往後仍可直接問助理進度。
+雲端助理在首次連接個人工作台時一併完成擁有人授權與通知設定，沿用已核可的接收端。以 [Session Router](../.agents/skills/session-router/SKILL.md) 為操作權威；通知呈現在助理的對話中。真正不支援 Webhook 的已註冊 Agent Address 客戶端採手動查詢。
 
 新的 Session Router 在有 Git 的工作區會預設要求 Worker **每完成一段可驗證的工作就自行 Commit**，不問一般使用者，亦不擅自合併主分支。交付連結 `worker_delivery_link` 將 Git 提交狀態回報給助理，若尚未保存，助理應在同一工作中要求 Worker 補做，不讓使用者決定技術動作。
 
-新版交付以 **`worker_delivery_open({jobId})`** 為主：助理可以直接要求 3791 在安裝 Gateway 的 Windows 電腦開啟 Explorer，並拿到真實的 `folderPath`（本機絕對路徑）、檔名和版本檢查結果；**不必先等 `idle`，也不必產生 HTTP URL**。這解決了原先把原版 `work_status` 的 flat view 誤讀為 `structuredContent.job`、導致所有工作都錯誤回報「尚未完成」的問題。資料夾可查看不代表工作已完成，需獨立判斷 `readyForReview`。若助理平台需要讓使用者手動點擊，再以 `worker_delivery_link` 提供原本 127.0.0.1 短效一次性 Explorer 啟動入口，同時照樣回傳路徑。僅接受 Gateway 管理的 Git Project 和經 Git 核對的 Worktree；**不是雲端檔案連結**，手機或不同電腦無法直接使用本機 Explorer。真正的 Windows Explorer 啟動仍需在使用者登入的互動式桌面實機驗證。
+新版交付以 **`worker_delivery_open({jobId})`** 為主：助理可以直接要求 3791 在安裝 Gateway 的 Windows 電腦開啟 Explorer，並拿到真實的 `folderPath`（本機絕對路徑）、檔名和版本檢查結果；**不必先等 `idle`，也不必產生 HTTP URL**。原版 `work_status` 回傳直接的 JobDetailView，應以實際資料形狀核對。資料夾可查看不代表工作已完成，需獨立判斷 `readyForReview`。若助理平台需要讓使用者手動點擊，再以 `worker_delivery_link` 提供原本 127.0.0.1 短效一次性 Explorer 啟動入口，同時照樣回傳路徑。僅接受 Gateway 管理的 Git Project 和經 Git 核對的 Worktree；**不是雲端檔案連結**，手機或不同電腦無法直接使用本機 Explorer。真正的 Windows Explorer 啟動仍需在使用者登入的互動式桌面實機驗證。
 
-使用者說「要」時，助理呼叫 `worker_notification_setup({notificationSetupToken})`（必須使用首次派工回傳的私有 token） 取得短效設定頁 URL 和 `setupId`。使用者在本機網頁輸入 Webhook 接收 URL／Key；Gateway 測試成功才加密存檔，金鑰不進聊天。助理在提供設定連結前私下持久保存 `setupId`，使用者完成授權後或下一次派工前呼叫 `worker_notification_pairing_status({setupId})`（成功配對結果保存 30 天，即使網頁連結過期或 Gateway 重啟仍可領取） 取得**私有且隨機的 `notificationRouteId`**，保留在自己的可持久設定中。**以後 `work_start`、`worker_task_start` 每次新派工時附上此識別碼**；Gateway 驗證並記錄 Job→Webhook 路由，轉交給原版 Fleet 前會移除它。`work_continue` 延續原 Job 綁定，不必重新指定。**多個助理可共享原有的同一把 3791 MCP 金鑰及同一個 MCP 位址**，無須為 Sage、Noodle 或 GrokBot 內每位助理分開配 MCP。拒絕通知時 `worker_notification_decline` 會回傳應私下保存的「不通知」識別碼；不填／不配對就由使用者自己問進度。不具備私有持久設定的助理平台，可能在新聊天中需要重新配對。通知識別碼是私有能力，不等於可被共享用戶端安全認證的正式助理身分；接收端必須自己將 Webhook 呈現在使用者聊天中。詳見 [通用通知驗收](openmausbot-setup.md)。
+既有直接本機 MCP 客戶端依正式 Skill 沿用已授權的私有 `notificationRouteId`；此為持有能力式路由，與 Studio 的助理身分及 OAuth 連線範圍分開。
 
 ## OpenMausBot 的 Skill 啟用不可省略
 
@@ -93,7 +93,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\windows\Install-Wo
 
 Skill 是路由決策程序，不是授權或執行器。
 
-## MCP 設定
+## 同機助理的 MCP 設定
 
 **OpenMausBot 唯一需要填的金鑰**就是 3791 Client Token。首次更新新版安裝器會主動輪替舊版 3791 Token（既有 Token 曾可能被貼到聊天），因此請在本機複製新 Token 到 MCP 設定的秘密欄位：
 
@@ -104,7 +104,7 @@ Skill 是路由決策程序，不是授權或執行器。
     MCP URL: http://127.0.0.1:3791/mcp
     Authorization: Bearer <3791 Client Token>
 
-使用者不必看到或填寫 3790 的任何 Token。`127.0.0.1` 只供同台電腦上的助理連線；雲端 Bot 需要另外規劃安全入口。**絕不要把 MCP Token 貼進對話、Issue 或截圖。**
+使用者不必看到或填寫 3790 的任何 Token。`127.0.0.1` 只供同台電腦上的助理連線；雲端 Bot 使用上述 Studio 授權接入。**絕不要把 MCP Token 貼進對話、Issue 或截圖。**
 
 ## 狀態、回退
 
@@ -113,11 +113,9 @@ Skill 是路由決策程序，不是授權或執行器。
 
 解除安裝預設只移除我們的登入自動啟動工作，保留本地加密設定與 Token。明確加 -DeleteLocalSecrets 才刪除自己的加密檔與設定；它不會撤銷原版 Fleet Client Token，也不會修改既有 T3/Fleet。Token 綁定目前 Windows 使用者，不能直接複製給別的使用者／電腦。必要時可用 -RotateClientToken 主動更換 3791 Token；之後須更新助理 MCP 設定。
 
-## 目前仍未做到
+## 支援範圍及驗收
 
-這個初版腳本以「**已經有可用的原版 3790**」為前提；尚未做從全新電腦自動部署、配對及設定原版 Fleet 的完整流程、非 Git 執行工作區、第三方助理 Skills UI 自動啟用，或 Windows 登入前真正的 OS Service。**受控本機 T3 Git Project Provisioning 與本機 Fleet 內部 Operate Grant 自動配置已加入程式碼，仍須在真實 Windows + T3 + Fleet 實際驗收。完全乾淨的 Windows 電腦自動安裝原版 Fleet 尚未完成，不可宣稱一條指令可從只有 T3/Node 自動部署完整的 3790/3791。**Windows CI 覆蓋腳本解析、無副作用 PlanOnly、DPAPI，以及**實際 Node 監聽程序**的安全停止／拒絕停止無關程序；實機的排程服務生命週期、登入重啟與完整 T3 Job 流程仍需使用者測試機驗證。
-
-自然語言驗收詳見 agent-zero-context-test.md。
+標準安裝以前置 T3、Node.js、Git 及既有 Fleet 服務為準，安裝器管理 3791 與登入後背景啟動。完整乾淨機安裝及回退由 [#4](https://github.com/company-notes/ai-worker-gateway/issues/4) 追蹤，實機工作及重啟驗收由 [#1](https://github.com/company-notes/ai-worker-gateway/issues/1) 與 [#2](https://github.com/company-notes/ai-worker-gateway/issues/2) 維護，非 Git 工作區由 [#25](https://github.com/company-notes/ai-worker-gateway/issues/25) 追蹤。自然語言驗收見 [驗收指引](agent-zero-context-test.md)。
 
 ## Nuwa Studio assistant notifications
 
