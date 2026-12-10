@@ -328,6 +328,10 @@ export class WorkerGateway {
             }
 
             if (tool) {
+                if (message.result.tools.some((candidate) => candidate.name === 'work_attachment_prepare')) {
+                    tool.description += ' For remote screenshots use worker_attachment_prepare and upload the original bytes before passing the scoped attachmentId. For direct Fleet use its native preparation tool.';
+                }
+
                 tool.description += name === 'work_continue'
                     ? ' Continue the original Job even if another assistant in the same verified connection created it. Cross-assistant handoff requires idle with no delegated work. Never create a new Job as a fallback. Verify notificationBound for this requester.'
                     : ' Verify notificationBound before promising callbacks. Follow the Session Router Skill and the actual notification tools exposed by your connection.';
