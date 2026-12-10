@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { WorkerConfig } from '../src/WorkerConfig.js';
 import { WorkerGateway } from '../src/WorkerGateway.js';
+import { FleetAttachmentFixture } from './FleetAttachmentFixture.js';
 
 /** Real Gateway and HTTP webhook receiver with an isolated, controllable Fleet substitute. */
 export class NotificationScenario {
@@ -18,6 +19,7 @@ export class NotificationScenario {
         this.dispatches = [];
         this.continuations = new Map();
         this.starts = new Map();
+        this.attachments = new FleetAttachmentFixture();
     }
 
     async _readJSON(request) {
@@ -49,14 +51,22 @@ export class NotificationScenario {
         }
 
         if (input.method === 'tools/list') {
-            return { tools: ['work_start', 'work_continue', 'work_status', 'work_feed', 'work_list'].map((name) => ({
+            return { tools: ['work_start', 'work_continue', 'work_status', 'work_feed', 'work_list', 'work_attachment_prepare'].map((name) => ({
                 name, description: name, inputSchema: { type: 'object', properties: {
                     task: { type: 'string' }, message: { type: 'string' }, requestId: { type: 'string' }, jobId: { type: 'string' },
+                    ...(['work_start', 'work_continue'].includes(name) ? { attachments: { type: 'array', items: {
+                        type: 'object', properties: { attachmentId: { type: 'string' }, name: { type: 'string' } },
+                        required: ['attachmentId'],
+                    } } } : {}),
                 } },
             })) };
         }
 
         const { name, arguments: args } = input.params;
+        if (name === 'work_attachment_prepare') {
+            return this._toolResult(this.attachments.prepare(args, new URL(this.upstreamURL).origin));
+        }
+
         if (name === 'work_feed') {
             return this._toolResult({ events: this.events.filter((event) => Number(event.cursor) > Number(args.cursor)),
                 nextCursor: String(this.events.length), hasMore: false });
@@ -73,6 +83,7 @@ export class NotificationScenario {
                 return this._toolResult({ job: this.jobs.get(priorJob), created: false });
             }
 
+            this.attachments.claim(args);
             const job = { jobId: 'routedjob' + (this.jobs.size + 1), state: 'queued', title: args.task };
             this.jobs.set(job.jobId, job);
             this.starts.set(args.requestId, job.jobId);
@@ -81,6 +92,10 @@ export class NotificationScenario {
             this.dispatches.push({ name, args });
 
             return this._toolResult({ job, created: true });
+        }
+
+        if (!['work_status', 'work_continue'].includes(name)) {
+            return { isError: true, content: [{ type: 'text', text: 'Unknown Fleet tool.' }] };
         }
 
         const job = this.jobs.get(args.jobId);
@@ -99,8 +114,9 @@ export class NotificationScenario {
                 return { isError: true, content: [{ type: 'text', text: 'invalid_argument: Follow-up rejected.' }] };
             }
 
+            this.attachments.claim(args);
             const fromState = job.state;
-            const delivery = fromState === 'idle' ? 'started' : 'queued';
+            const delivery = args.attachments?.length ? 'accepted' : fromState === 'idle' ? 'started' : 'queued';
             if (fromState === 'idle') {
                 job.state = 'running';
             }
@@ -138,6 +154,10 @@ export class NotificationScenario {
         this.webhookURL = await this._listen(this.receiver) + '/callback';
 
         this.fleet = createServer(async (request, response) => {
+            if (await this.attachments.upload(request, response)) {
+                return;
+            }
+
             assert.equal(request.headers.authorization, 'Bearer ' + NotificationScenario.upstreamToken);
             const input = await this._readJSON(request);
 

@@ -8,6 +8,7 @@ import { DeliveryService } from './DeliveryService.js';
 import { JobNotificationService } from './JobNotificationService.js';
 import { AssistantIdentity } from './AssistantIdentity.js';
 import { WebhookError } from './WebhookSender.js';
+import { WorkAttachmentService } from './WorkAttachmentService.js';
 
 export class WorkerGateway {
     constructor(config, services = {}) {
@@ -21,6 +22,7 @@ export class WorkerGateway {
         this.provision = new WorkspaceProvisionService(config, this.workspaces, this.upstream, services.projectAdapter);
         this.deliveries = new DeliveryService(config, this.upstream, { openFolder: services.openFolder });
         this.notifications = new JobNotificationService(config, this.upstream, { sender: services.webhookSender });
+        this.attachments = new WorkAttachmentService(config, this.upstream, this.notifications);
         this.server = createServer((request, response) => {
             this._handleRequest(request, response).catch((error) => {
                 console.error('Worker Gateway request failed:', error.message);
@@ -48,7 +50,7 @@ export class WorkerGateway {
         return timingSafeEqual(Buffer.from(provided), Buffer.from(expected));
     }
 
-    async _readJSON(request, limit = 1_048_576) {
+    async _readJSON(request, limit = 1_048_576, checkSize) {
         const chunks = [];
         let size = 0;
         for await (const chunk of request) {
@@ -58,11 +60,22 @@ export class WorkerGateway {
             }
             chunks.push(chunk);
         }
-        return JSON.parse(Buffer.concat(chunks).toString('utf8'));
+        const data = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+        if (checkSize) {
+            checkSize(data, size);
+        }
+
+        return data;
     }
 
     async _readPayload(request) {
-        const payload = await this._readJSON(request);
+        const payload = await this._readJSON(request, WorkAttachmentService.maxEnvelope, (data, size) => {
+            const attachmentUpload = data?.method === 'tools/call' && data.params?.name === WorkAttachmentService.uploadTool;
+            if (!attachmentUpload && size > WorkAttachmentService.maxOrdinaryEnvelope) {
+                throw new Error('Request exceeds maximum payload size');
+            }
+        });
+
         if (Array.isArray(payload) || payload === null || typeof payload !== 'object' || payload.jsonrpc !== '2.0') {
             throw new Error('Expected one JSON-RPC 2.0 request');
         }
@@ -79,11 +92,13 @@ export class WorkerGateway {
         const notificationRouteId = args.notificationRouteId;
         this.notifications.resolveRoute(notificationRouteId);
         const { notificationRouteId: _omitted, ...cleaned } = args;
-        return { notificationRouteId, cleaned };
+
+        return { notificationRouteId, cleaned: this.attachments.resolveReferences(cleaned, notificationRouteId) };
     }
 
     _extensionTools() {
         return [
+            ...WorkAttachmentService.getTools(),
             ...this.taskDispatch.getTools(),
             this.provision.getTool(),
             this.deliveries.getTool(),
@@ -130,6 +145,15 @@ export class WorkerGateway {
     async _handleExtension(payload) {
         const { name, arguments: args } = payload.params;
         try {
+            if ([WorkAttachmentService.prepareTool, WorkAttachmentService.uploadTool].includes(name)) {
+                const value = name === WorkAttachmentService.prepareTool
+                    ? await this.attachments.prepare(args) : await this.attachments.upload(args);
+
+                return this._extensionResult(payload.id, {
+                    content: [{ type: 'text', text: JSON.stringify(value) }], structuredContent: value, isError: false,
+                });
+            }
+
             if (this.taskDispatch.handles(name)) {
                 const route = name === 'worker_task_start'
                     ? this._routeFromArguments(args)
@@ -306,6 +330,10 @@ export class WorkerGateway {
             }
 
             if (tool) {
+                if (message.result.tools.some((candidate) => candidate.name === 'work_attachment_prepare')) {
+                    tool.description += ' For remote screenshots use worker_attachment_prepare and upload the original bytes before passing the scoped attachmentId. For direct Fleet use its native preparation tool.';
+                }
+
                 tool.description += name === 'work_continue'
                     ? ' Continue the original Job even if another assistant in the same verified connection created it. Cross-assistant handoff requires idle with no delegated work. Never create a new Job as a fallback. Verify notificationBound for this requester.'
                     : ' Verify notificationBound before promising callbacks. Follow the Session Router Skill and the actual notification tools exposed by your connection.';
@@ -325,7 +353,10 @@ export class WorkerGateway {
             }
         }
         if (!message.result.nextCursor) {
-            message.result.tools.push(...this._extensionTools());
+            const nativeAttachments = occupiedNames.has('work_attachment_prepare');
+            const extensions = this._extensionTools().filter((tool) => nativeAttachments ||
+                ![WorkAttachmentService.prepareTool, WorkAttachmentService.uploadTool].includes(tool.name));
+            message.result.tools.push(...extensions);
         }
 
         for (const tool of message.result.tools) {

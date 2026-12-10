@@ -18,6 +18,17 @@ description: 連接及使用個人工作台（Worker Workbench），透過 AI Wo
 
 使用者也可以直接描述需求，由助理依規模、持續管理及交接需求判斷是否委派，無須背誦特定指令。
 
+## 工作附件：原始截圖與檔案
+
+使用者附上截圖、文件或素材並要求工作台參考時，先依現有路由規則確認原 Job／新工作、自己的授權及實際附件工具。將原始檔案交給執行者，不以助理的文字轉述替代原圖。
+
+1. 從目前平台實際提供的附件讀取或檔案操作能力取得原始 bytes、檔名、MIME type 與精確 byte 數。附件顯示名稱依原生 schema 使用安全 ASCII 檔名；更名不改動原始 bytes。只看到圖片不代表能取得原檔；平台內部路徑不代表 Windows 工作台可讀。確認使用者授權工作台讀取該附件。
+2. 雲端 Studio 連線使用 `worker_attachment_prepare`（傳 `name`、`mimeType`、`sizeBytes` 及自己的 `assistantIdentity`），取得實際 `attachmentId` 與一次性 HTTPS `uploadUrl`。同機助理透過已授權 Gateway 可依實際 schema 使用 `work_attachment_prepare`。每檔最多 5 MiB，每次派工或續作最多 8 檔及共 10 MiB；超出限制須如實回報並確認核可的其他方式。
+3. 使用平台已授權的檔案／HTTP 上傳能力，對回傳網址 POST 原始檔案 bytes，Content-Type 使用準備時的 MIME type。例如有 shell 檔案權限時可使用 curl --fail --request POST --header "Content-Type: image/png" --data-binary @實際檔案路徑 "實際 uploadUrl"。不把網址公開到聊天或日誌，不把任意網站 URL 當作附件。上傳必須收到 HTTP 201 及對應附件 ID、MIME、大小確認；失敗的上傳需重新準備。這條原生附件路徑不需要 FFL。
+4. 新工作用 `work_start`，原工作用 `work_continue`，以 `attachments: [{ attachmentId }]` 傳已確認上傳的原始附件，連同完整文字需求、自己的識別及唯一 requestId。小型檔案也可用實際 schema 的 inline base64，但由平台程式讀取原檔並編碼，勿讓模型憑記憶生成圖片 bytes。不要用只支援文字的捷徑派工。原生附件由 T3 保存於 Thread 附件區，不加入 Git 成果。
+5. 原 Job 的本輪承辦助理可直接附檔續作；跨助理附件續作目前仍受通知歸屬限制，依既有規則回報阻斷，保留原 Job。通知綁定及附件傳送結果未知時，核對原 Job／Thread；相同請求僅用相同 requestId 與相同附件參照確認，不重新上傳並換新 ID 自動重送。
+6. 請工作者實際讀取圖片或檔案並確認使用情境所需資訊；T3 接受附件不等於模型已閱讀。若平台無法取得原始 bytes、未提供上傳工具、執行模型不支援圖片或上傳受阻，明確告知阻斷並請使用者提供可核可的替代方式。不可假稱收到、忽略附件或另建 Job。FFL 可作為已授權的通用檔案交換選項，非工作附件的必要依賴。
+
 ## 連接個人工作台（本機 T3 Code）：先準備資料，再交給使用者
 
 **連接請求是聊天中的授權交接，不是操作助理的電腦。不得呼叫 Computer Use，不得使用自己的瀏覽器或代開授權頁。** 使用者要在安裝 Nuwa Studio 的 Windows 電腦上操作。直接在聊天中提供可點擊連結及全部必要的填寫資料；依下方「首次連接 Worker」流程實際完成 Webhook Routine 準備，再交接。Rakazo 不得把 Webhook 留空，即使 Worker 離線或尚未配對。
