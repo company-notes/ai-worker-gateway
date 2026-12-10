@@ -54,6 +54,10 @@ export class NotificationScenario {
             return { tools: ['work_start', 'work_continue', 'work_status', 'work_feed', 'work_list', 'work_attachment_prepare'].map((name) => ({
                 name, description: name, inputSchema: { type: 'object', properties: {
                     task: { type: 'string' }, message: { type: 'string' }, requestId: { type: 'string' }, jobId: { type: 'string' },
+                    ...(['work_start', 'work_continue'].includes(name) ? { attachments: { type: 'array', items: {
+                        type: 'object', properties: { attachmentId: { type: 'string' }, name: { type: 'string' } },
+                        required: ['attachmentId'],
+                    } } } : {}),
                 } },
             })) };
         }
@@ -88,6 +92,10 @@ export class NotificationScenario {
             this.dispatches.push({ name, args });
 
             return this._toolResult({ job, created: true });
+        }
+
+        if (!['work_status', 'work_continue'].includes(name)) {
+            return { isError: true, content: [{ type: 'text', text: 'Unknown Fleet tool.' }] };
         }
 
         const job = this.jobs.get(args.jobId);
