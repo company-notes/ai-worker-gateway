@@ -44,6 +44,7 @@ export class FleetAttachmentFixture {
         assert.equal(request.headers.authorization, undefined, 'Use only the native upload capability.');
         assert.equal(request.headers['content-type'], slot.mimeType);
         assert.equal(bytes.length, slot.sizeBytes);
+
         slot.bytes = bytes;
         response.writeHead(201, { 'content-type': 'application/json' });
         response.end(JSON.stringify({ attachmentId: slot.attachmentId, mimeType: slot.mimeType,
