@@ -86,6 +86,7 @@ export class WorkAttachmentService {
     async prepare(args) {
         const { notificationRouteId, ...file } = args;
         const routeId = this._requireRoute(notificationRouteId);
+
         if (Object.keys(file).some((key) => !['name', 'mimeType', 'sizeBytes'].includes(key)) ||
             !WorkAttachmentService.mimeTypes.includes(file.mimeType) ||
             !Number.isInteger(file.sizeBytes) || file.sizeBytes < 1 || file.sizeBytes > WorkAttachmentService.maxBytes ||
@@ -120,6 +121,7 @@ export class WorkAttachmentService {
 
     async upload(args) {
         const routeId = this._requireRoute(args.notificationRouteId);
+
         if (Object.keys(args).some((key) => !['notificationRouteId', 'uploadTicket', 'data'].includes(key))) {
             throw new Error('Invalid attachment upload arguments.');
         }
@@ -162,6 +164,7 @@ export class WorkAttachmentService {
         } catch (error) {
             throw new Error('Native attachment upload returned an invalid receipt.', { cause: error });
         }
+
         if (result.attachmentId !== ticket.id || result.sizeBytes !== bytes.length ||
             result.mimeType !== ticket.mimeType || result.status !== 'uploaded') {
             throw new Error('Native attachment upload could not be confirmed. Prepare a new upload.');
