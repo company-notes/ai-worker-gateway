@@ -126,6 +126,8 @@ test('assistant discovers upstream tools and extensions, starts an upstream job,
     assert.match(init.body.result.instructions, /installed Session Router Skill/,
         'A new assistant should learn task delegation from MCP initialize, without private chat context');
 
+    assert.match(init.body.result.instructions, /Worker Workbench/);
+
     const tools = await environment.client.request('tools/list');
     assert.equal(tools.status, 200, 'MCP tool listing should succeed');
     assert.deepEqual(tools.body.result.tools.map((tool) => tool.name), [
@@ -136,6 +138,10 @@ test('assistant discovers upstream tools and extensions, starts an upstream job,
         'worker_notification_pairing_status', 'worker_notification_decline',
         'worker_workspace_plan', 'worker_workspace_prepare',
     ], 'Agent should see upstream and local tools through one endpoint');
+
+    for (const tool of tools.body.result.tools) {
+        assert.match(tool.description, /Worker Workbench/, tool.name);
+    }
 
     const start = await environment.client.request('tools/call', { name: 'work_start', arguments: { task: 'Create a report' } });
     assert.equal(start.body.result.content[0].text, 'job-123', 'Upstream job result should pass through untouched');

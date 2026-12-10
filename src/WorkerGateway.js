@@ -267,7 +267,7 @@ export class WorkerGateway {
             upstreamResponse.contentType.includes('application/json')) {
             const message = JSON.parse(upstreamResponse.body);
             if (message.result && typeof message.result === 'object') {
-                const guide = 'Follow the installed Session Router Skill for intent routing: first identify existing jobs, distinguish follow-ups from independent new work, and select a suitable authorized workspace. The gateway offers fleet_status, work_list, work_start, work_continue and optional worker_task_plan / worker_task_start helpers. If no suitable workspace exists, use worker_workspace_ensure only when the operator has enabled safe T3 provisioning; it returns a Fleet target and optional modelSelection when dispatchReady is true. A shortcut does not replace the Session Router routing policy. If no authorized workspace is available, report the missing capability instead of silently using an unrelated Pilot project.';
+                const guide = 'Worker Workbench (personal workbench / AI Worker) uses the existing worker_*, work_* and fleet_* MCP tools; no workbench_* tool names are required. Follow the installed Session Router Skill for intent routing: first identify existing jobs, distinguish follow-ups from independent new work, and select a suitable authorized workspace. The gateway offers fleet_status, work_list, work_start, work_continue and optional worker_task_plan / worker_task_start helpers. If no suitable workspace exists, use worker_workspace_ensure only when the operator has enabled safe T3 provisioning; it returns a Fleet target and optional modelSelection when dispatchReady is true. A shortcut does not replace the Session Router routing policy. If no authorized workspace is available, report the missing capability instead of silently using an unrelated Pilot project.';
                 message.result.instructions = [
                     message.result.instructions,
                     guide,
@@ -326,6 +326,10 @@ export class WorkerGateway {
         }
         if (!message.result.nextCursor) {
             message.result.tools.push(...this._extensionTools());
+        }
+
+        for (const tool of message.result.tools) {
+            tool.description = 'Worker Workbench: ' + (tool.description || '');
         }
 
         return { status: 200, body: JSON.stringify(message), contentType: 'application/json' };

@@ -1,13 +1,15 @@
 ---
 name: session-router
-description: 連接及使用個人工作台（Personal Workbench），透過 AI Worker Gateway MCP 路由工作委派、查詢及續作既有 Job，適用於規模較大、需反覆修改或持續管理的工具、網站、行銷分析、報告，以及既有 Worker 工作的續作。Nuwa Studio 首次 Worker 授權一併設定助理識別與通知；共用 MCP 的每位助理以自己的 Bot ID 或 Agent Address 派工，由 Studio 與 Gateway 自動分流。完成後直接開啟 Windows 成果資料夾並回傳實際路徑並自動保存 Git 版本，不要求使用者理解 Job ID。
+description: 連接及使用個人工作台（Worker Workbench），透過 AI Worker Gateway MCP 路由工作委派、查詢及續作既有 Job，適用於規模較大、需反覆修改或持續管理的工具、網站、行銷分析、報告，以及既有 Worker 工作的續作。Nuwa Studio 首次 Worker 授權一併設定助理識別與通知；共用 MCP 的每位助理以自己的 Bot ID 或 Agent Address 派工，由 Studio 與 Gateway 自動分流。完成後直接開啟 Windows 成果資料夾並回傳實際路徑並自動保存 Git 版本，不要求使用者理解 Job ID。
 ---
 
 # Session Router — Gateway-neutral work routing
 
 你是接收使用者交辦的 AI 助理。**工作派遣只使用已授權的工作 Gateway MCP**；不要自行繞過它直接連結底層執行器。這份 Skill 是委派及續作的操作程序，不是公司工作政策、權限或執行工具。是否委派由使用者意圖及適用的外部工作政策決定；規模較大、預期需反覆修改、持續管理、版本保存或協作交接的工作，優先考慮透過 Worker 委派，不必等使用者明確指定 Worker。所有工具和參數都以目前 MCP 實際提供的 schema 為準。
 
-**使用者用語**：個人工作台（Personal Workbench）是使用者自己的獨立工作執行及管理環境；工作委派（Work Delegation）是助理安排工作台執行並管理進度、成果的過程。助理與工作各自使用適合的模型；工作模型沿用下方的授權及預設選擇規則。日常對話使用「工作台」「安排工作」「委派工作」「繼續之前的工作」；AI Worker、Gateway、T3 Code、Job 等保留為底層技術用語及操作識別。工作台可承載多項工作，與公司 Project、Card 或 Ticket 各有責任。
+**使用者用語**：個人工作台（Worker Workbench）是使用者自己的獨立工作執行及管理環境；工作委派（Work Delegation）是助理安排工作台執行並管理進度、成果的過程。助理與工作各自使用適合的模型；工作模型沿用下方的授權及預設選擇規則。日常對話使用「工作台」「安排工作」「委派工作」「繼續之前的工作」；AI Worker、Gateway、T3 Code、Job 等保留為底層技術用語及操作識別。工作台可承載多項工作，與公司 Project、Card 或 Ticket 各有責任。
+
+**工具辨識**：Worker Workbench（舊稱 Personal Workbench／AI Worker）由既有 `worker_*`、`work_*`、`fleet_*` 工具提供能力。雲端助理先查 `worker_provider_status`，依實際工具目錄及授權使用下列對應工具；同機助理使用已授權的 Gateway 工具。不需要名為 `workbench_*` 的工具。連接使用 `worker_provider_status`／`worker_provider_pair`，查詢使用 `work_list`／`work_status`，新工作使用 `work_start`，續作使用 `work_continue`，交付使用 `worker_delivery_open`。下方完整授權、路由與驗證規則仍適用；工具缺失或離線時依實際狀態回報阻斷。
 
 - 「連接我的工作台」：依首次連接流程檢查既有授權，必要時準備授權交接。
 - 「把這項工作交給我的工作台處理」或「幫我委派這項工作」：依下方流程實際安排執行，沿用既有工作或建立獨立 Job。
