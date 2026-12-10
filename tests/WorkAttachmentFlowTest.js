@@ -33,6 +33,7 @@ test('a screenshot reaches the original authorized Job using native Fleet bytes 
         await scenario.start();
         const notificationRouteId = await scenario.authorize('owner');
         const otherRoute = await scenario.authorize('other', 'b'.repeat(64));
+
         const started = await scenario.tool('work_start', { task: 'Build a chat UI', requestId: 'chat-start', notificationRouteId });
         const jobId = started.job.jobId;
         await scenario.finish(jobId);
@@ -58,6 +59,7 @@ test('a screenshot reaches the original authorized Job using native Fleet bytes 
         await scenario.restartGateway();
         await scenario.tool('work_continue', { ...args, notificationRouteId: otherRoute }, true);
         await scenario.tool('work_continue', { ...args, attachments: [{ attachmentId: prepared.attachmentId.split('.')[0] }] }, true);
+
         const result = await scenario.tool('work_continue', args);
         assert.equal(result.job.jobId, jobId);
         assert.equal(result.notificationBound, true);
