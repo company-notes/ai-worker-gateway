@@ -96,6 +96,26 @@ const timer = setInterval(() => {
         throw 'Startup migration must preserve the original Fleet config and runner.'
     }
 
+    # Upgrade a task from a release that started Fleet only at sign-in, without replacing its action.
+    $registeredArguments = $task.Actions[0].Arguments
+    $logonOnly = New-ScheduledTaskTrigger -AtLogOn -User ([Security.Principal.WindowsIdentity]::GetCurrent().Name)
+    Set-ScheduledTask -TaskName $taskName -Trigger $logonOnly | Out-Null
+
+    Update-ManagedFleetStartup -FleetRoot (Join-Path $fixture 'Another installation') -TaskName $taskName
+    if (@((Get-ScheduledTask -TaskName $taskName).Triggers).Count -ne 1) {
+        throw 'The upgrade must leave a Fleet task that belongs to another installation unchanged.'
+    }
+
+    Update-ManagedFleetStartup -FleetRoot $fleetRoot -TaskName $taskName
+    $task = Get-ScheduledTask -TaskName $taskName
+    $recovery = @($task.Triggers | Where-Object { $_.Repetition.Interval -eq 'PT1M' })
+    if (@($task.Triggers).Count -ne 2 -or $recovery.Count -ne 1 -or $task.Actions[0].Arguments -cne $registeredArguments) {
+        throw 'The upgrade must add recovery checks and keep sign-in startup and the original action.'
+    }
+
+    # The recovery check must not start a second copy while the action runs directly below.
+    Suspend-WindowlessGatewayTask -TaskName $taskName
+
     # Run the registered action directly: the CI runner need not have an interactive
     # logon session. A real Node process waits for the native window probe.
     $process = Start-Process -FilePath $task.Actions[0].Execute -ArgumentList $task.Actions[0].Arguments -PassThru
