@@ -73,7 +73,8 @@ exit [AIWorkerGateway.Windows.WindowlessProcess]::run($NodePath, ('"' + $entrypo
         throw "Regression: a terminated Gateway must start again without a new sign-in (task state: $state)."
     }
 
-    if ([IO.File]::ReadAllText($log) -notmatch 'Process exited with status 15\.') {
+    # The recovered launcher keeps this log open for writing; Get-Content shares it.
+    if ((Get-Content -LiteralPath $log -Raw) -notmatch 'Process exited with status 15\.') {
         throw 'The unexpected exit must remain in the Gateway log after recovery.'
     }
 
