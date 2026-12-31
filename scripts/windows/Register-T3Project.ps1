@@ -17,8 +17,10 @@ function Resolve-T3Command {
     # that would migrate the running server's database. Use the service's own runtime.
     $t3Home = if ($env:T3CODE_HOME) { $env:T3CODE_HOME } else { Join-Path $env:USERPROFILE '.t3' }
     $stateFile = Join-Path $t3Home 'userdata\server-runtime.json'
+
     if (Test-Path -LiteralPath $stateFile -PathType Leaf) {
         $state = Get-Content -LiteralPath $stateFile -Raw -Encoding UTF8 | ConvertFrom-Json
+
         if ($null -ne $state.PSObject.Properties['serviceManaged'] -and $state.serviceManaged -eq $true) {
             $version = [string]$state.serverVersion
             if ($version -notmatch '^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$') {
