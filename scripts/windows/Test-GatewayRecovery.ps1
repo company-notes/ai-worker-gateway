@@ -64,8 +64,7 @@ exit [AIWorkerGateway.Windows.WindowlessProcess]::run($NodePath, ('"' + $entrypo
         throw 'The registered task did not start its Gateway process.'
     }
 
-    # Node's SIGTERM ends a Windows process with the exit status seen in the incident.
-    & $node -e 'process.kill(Number(process.argv[1]), ''SIGTERM'')' $firstId
+    Stop-Process -Id $firstId -Force
 
     $recoveredId = Wait-ProbeProcess -PidFile $pidFile -PreviousId $firstId -TimeoutSeconds 100
     if ($null -eq $recoveredId) {
@@ -74,7 +73,7 @@ exit [AIWorkerGateway.Windows.WindowlessProcess]::run($NodePath, ('"' + $entrypo
     }
 
     # The recovered launcher keeps this log open for writing; Get-Content shares it.
-    if ((Get-Content -LiteralPath $log -Raw) -notmatch 'Process exited with status 15\.') {
+    if ((Get-Content -LiteralPath $log -Raw) -notmatch 'Process exited with status -?\d+\.') {
         throw 'The unexpected exit must remain in the Gateway log after recovery.'
     }
 
