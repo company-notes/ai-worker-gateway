@@ -47,13 +47,49 @@ function New-WindowlessTaskAction([string]$LauncherPath, [string]$RunnerPath, [s
     return New-ScheduledTaskAction -Execute $LauncherPath -Argument ($quoted -join ' ')
 }
 
+function New-WindowlessTaskSchedule {
+    $user = [Security.Principal.WindowsIdentity]::GetCurrent().Name
+
+    $logon = New-ScheduledTaskTrigger -AtLogOn -User $user
+    # Task Scheduler does not restart an action that ran and then exited, whatever its status.
+    # With IgnoreNew this check is a no-op while the Gateway runs and starts it after any exit.
+    $recovery = New-ScheduledTaskTrigger -Once -At (Get-Date).Date -RepetitionInterval (New-TimeSpan -Minutes 1)
+
+    $settings = New-ScheduledTaskSettingsSet -MultipleInstances IgnoreNew -ExecutionTimeLimit (New-TimeSpan -Seconds 0) -StartWhenAvailable
+
+    return @{ Trigger = @($logon, $recovery); Settings = $settings }
+}
+
 function Register-WindowlessGatewayTask([string]$TaskName, $Action) {
     $user = [Security.Principal.WindowsIdentity]::GetCurrent().Name
-    $trigger = New-ScheduledTaskTrigger -AtLogOn -User $user
     $principal = New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive -RunLevel Limited
-    $taskSettings = New-ScheduledTaskSettingsSet -MultipleInstances IgnoreNew -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 1) -ExecutionTimeLimit (New-TimeSpan -Seconds 0) -StartWhenAvailable
+    $schedule = New-WindowlessTaskSchedule
 
-    Register-ScheduledTask -TaskName $TaskName -Action $Action -Trigger $trigger -Principal $principal -Settings $taskSettings -Force | Out-Null
+    Register-ScheduledTask -TaskName $TaskName -Action $Action -Principal $principal @schedule -Force | Out-Null
+}
+
+function Suspend-WindowlessGatewayTask([string]$TaskName) {
+    # A stopped but enabled task would start again at the next recovery check.
+    Disable-ScheduledTask -TaskName $TaskName | Out-Null
+    Stop-ScheduledTask -TaskName $TaskName
+}
+
+function Update-ManagedFleetStartup([string]$FleetRoot, [string]$TaskName = 'AIWorkerGateway-Fleet') {
+    $task = Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
+    if ($null -eq $task) {
+        return
+    }
+
+    $managedRunner = Join-Path $FleetRoot 'Start-ManagedFleetGateway.ps1'
+    $actions = @($task.Actions)
+    if ($actions.Count -ne 1 -or -not ([string]$actions[0].Arguments).Contains('"' + $managedRunner + '"')) {
+        Write-Warning 'The Fleet background task is not managed by this installer; leaving it unchanged.'
+        return
+    }
+
+    # Changing the schedule keeps the registered action and the running 3790 process.
+    $schedule = New-WindowlessTaskSchedule
+    Set-ScheduledTask -TaskName $TaskName @schedule | Out-Null
 }
 
 function Move-LegacyFleetStartup([string]$FleetRoot, [string]$StartupFolder, [string]$NodePath, [string]$LauncherPath, [string]$TaskName = 'AIWorkerGateway-Fleet') {
