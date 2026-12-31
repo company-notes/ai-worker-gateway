@@ -59,16 +59,16 @@ internal static class ServiceCLI
         throw 'The matching CLI must receive the exact workspace and title.'
     }
 
-    [IO.File]::WriteAllText($stateFile, '{"version":1,"pid":1,"serverVersion":"0.1.18"}')
-    $desktop = Invoke-Registration
-    if ($desktop.ExitCode -ne 0 -or $desktop.Output -notmatch '22222222-desktop-cli') {
-        throw 'A server owned by T3 Desktop must keep using the installed Desktop CLI.'
-    }
-
     [IO.File]::WriteAllText($stateFile, '{"version":1,"pid":1,"serviceManaged":true,"serverVersion":"0.1.99"}')
     $missing = Invoke-Registration
     if ($missing.ExitCode -eq 0 -or $missing.Output -match 'Added project') {
         throw 'A missing service runtime must stop registration instead of trying another version.'
+    }
+
+    [IO.File]::WriteAllText($stateFile, '{"version":1,"pid":1,"serverVersion":"0.1.18"}')
+    $desktop = Invoke-Registration
+    if ($desktop.ExitCode -ne 0 -or $desktop.Output -notmatch '22222222-desktop-cli') {
+        throw 'A server owned by T3 Desktop must keep using the installed Desktop CLI.'
     }
 } finally {
     $env:PATH = $originalPath
