@@ -49,10 +49,12 @@ function New-WindowlessTaskAction([string]$LauncherPath, [string]$RunnerPath, [s
 
 function New-WindowlessTaskSchedule {
     $user = [Security.Principal.WindowsIdentity]::GetCurrent().Name
+
     $logon = New-ScheduledTaskTrigger -AtLogOn -User $user
     # Task Scheduler does not restart an action that ran and then exited, whatever its status.
     # With IgnoreNew this check is a no-op while the Gateway runs and starts it after any exit.
     $recovery = New-ScheduledTaskTrigger -Once -At (Get-Date).Date -RepetitionInterval (New-TimeSpan -Minutes 1)
+
     $settings = New-ScheduledTaskSettingsSet -MultipleInstances IgnoreNew -ExecutionTimeLimit (New-TimeSpan -Seconds 0) -StartWhenAvailable
 
     return @{ Trigger = @($logon, $recovery); Settings = $settings }

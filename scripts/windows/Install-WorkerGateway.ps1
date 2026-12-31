@@ -436,6 +436,7 @@ trap {
     if ($taskSuspended) {
         Enable-ScheduledTask -TaskName $taskName | Out-Null
     }
+
     break
 }
 
@@ -445,6 +446,7 @@ if ($null -ne $existingTask) {
     $taskSuspended = $true
     Suspend-WindowlessGatewayTask -TaskName $taskName
 }
+
 if (Test-LoopbackPort 3791) {
     if ($null -eq $existingTask) {
         throw 'Port 3791 belongs to an unknown/manual process. Stop that process before the installer can safely restart its own task.'
