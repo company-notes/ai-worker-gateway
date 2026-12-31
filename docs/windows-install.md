@@ -40,6 +40,8 @@
 
 若 3791 是由本安裝器的排程啟動，重跑安裝器會在完成安全檢查後**自行停止並重啟排程及先前遺留的 Node 子程序**。自動停止必須先核對 3791 的監聽 PID、Node 執行檔、原有安裝目錄的 `src/main.js`、Windows 使用者 SID 與程序啟動時間，才可終止；只要對不上就拒絕操作。**不會停止原版 3790／3773 或未知程序**，也不需要使用者手動尋找或強制結束 PID。Gateway 的既有 `gateway.log` 會保留並追加；啟動器與 PowerShell 的診斷輸出另存 `launcher.log`（各 Gateway 自己的 LocalAppData 目錄）。背景啟動器使用 Windows 內建 .NET Framework C# 編譯器，無需另裝套件或管理員權限。
 
+T3 Desktop 更新時會一併更新 `t3.cmd`，背景 Service 則維持原版本；T3 會拒絕比執行中 Service 更新的 CLI。因此註冊專案時依 T3 的 `userdata\server-runtime.json`：由背景 Service 提供服務時使用同版本的 `runtime\versions\<version>\t3.exe`，由 Desktop 提供服務時使用已安裝的 `t3.cmd`。
+
 ## 第一次安裝：自動沿用 T3 Desktop 的 New threads 預設
 
 一般使用者先開啟 T3 Desktop，在 **Settings → New threads** 選好想用的 Provider／模型／推理強度，再執行正常的 `Install-WorkerGateway.ps1`。新安裝器會**唯讀**檢查預設 T3 使用者資料夾 `%USERPROFILE%\.t3\userdata\settings.json`；若已設定 `T3CODE_HOME`，改從該位置的 `userdata\settings.json` 讀取。它只讀 `defaultModelSelection`，轉換 T3 的 `options: [{id,value}]` 成 Fleet 的選項物件，並用當前授權 Host 的 `fleet_models` 驗證，成功後複製到 `%LOCALAPPDATA%\AIWorkerGateway\settings.json` 的 `default_model_selection`。**不寫入、不改動 T3 的設定檔／原版 Fleet 的設定檔或資料庫**。
