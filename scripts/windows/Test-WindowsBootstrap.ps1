@@ -19,6 +19,7 @@ $scripts = @(
     'Start-ManagedFleetGateway.ps1',
     'Test-WindowlessStartup.ps1',
     'Test-FleetStartupMigration.ps1',
+    'Test-GatewayRecovery.ps1',
     'Test-ProjectRegistration.ps1'
 )
 
@@ -166,6 +167,7 @@ try {
 
 & (Join-Path $PSScriptRoot 'Test-WindowlessStartup.ps1')
 & (Join-Path $PSScriptRoot 'Test-FleetStartupMigration.ps1')
+& (Join-Path $PSScriptRoot 'Test-GatewayRecovery.ps1')
 & (Join-Path $PSScriptRoot 'Test-ProjectRegistration.ps1')
 
 Write-Host 'Windows bootstrap parser, PlanOnly and DPAPI tests passed.'

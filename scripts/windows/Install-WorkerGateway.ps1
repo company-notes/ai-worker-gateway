@@ -24,6 +24,7 @@ $ErrorActionPreference = 'Stop'
 $repoRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..'))
 $stateRoot = Join-Path $env:LOCALAPPDATA 'AIWorkerGateway'
 $taskName = 'AIWorkerGateway'
+$taskSuspended = $false
 $runner = Join-Path $repoRoot 'scripts\windows\Start-WorkerGateway.ps1'
 $sourceSkill = Join-Path $repoRoot '.agents\skills\session-router\SKILL.md'
 $settingsFile = Join-Path $stateRoot 'settings.json'
@@ -430,13 +431,27 @@ if ($ProvisionModelInstance -and $ProvisionModel) {
 Assert-PrivateFolder $stateRoot
 $launcher = Initialize-WindowlessLauncher -StateRoot $stateRoot
 
+# An interrupted upgrade must leave the previous Gateway able to start again.
+trap {
+    if ($taskSuspended) {
+        Enable-ScheduledTask -TaskName $taskName | Out-Null
+    }
+
+    break
+}
+
 # Reinstallation safely stops ONLY this installer's owned scheduled task.
 # Running 3790/T3 services and other processes are left untouched.
+if ($null -ne $existingTask) {
+    $taskSuspended = $true
+    Suspend-WindowlessGatewayTask -TaskName $taskName
+}
+
 if (Test-LoopbackPort 3791) {
     if ($null -eq $existingTask) {
         throw 'Port 3791 belongs to an unknown/manual process. Stop that process before the installer can safely restart its own task.'
     }
-    Stop-ScheduledTask -TaskName $taskName
+
     for ($attempt = 0; $attempt -lt 30 -and (Test-LoopbackPort 3791); $attempt++) {
         Start-Sleep -Milliseconds 500
     }
@@ -531,6 +546,7 @@ if (-not $NoAutoStart) {
     $launcherLog = Join-Path $stateRoot 'launcher.log'
     $action = New-WindowlessTaskAction -LauncherPath $launcher -RunnerPath $runner -LogPath $launcherLog
     Register-WindowlessGatewayTask -TaskName $taskName -Action $action
+    $taskSuspended = $false
     Start-ScheduledTask -TaskName $taskName
 
     $clientClear = Get-ClearText $clientSecret
@@ -556,6 +572,7 @@ if (-not $NoAutoStart) {
 
     $startupFolder = [Environment]::GetFolderPath('Startup')
     Move-LegacyFleetStartup -FleetRoot $fleetRoot -StartupFolder $startupFolder -NodePath $node -LauncherPath $launcher
+    Update-ManagedFleetStartup -FleetRoot $fleetRoot
 }
 
 Write-Host 'AI Worker Gateway configuration installed without altering T3/Fleet source or data.'
